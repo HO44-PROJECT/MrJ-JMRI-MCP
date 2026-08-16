@@ -26,7 +26,19 @@ import functools
 
 from jmri_core import i18n
 
-from jmri_cli import block, cache, light, power, roster, sensor, session, signal, throttle, turnout
+from jmri_cli import (
+    banner,
+    block,
+    cache,
+    light,
+    power,
+    roster,
+    sensor,
+    session,
+    signal,
+    throttle,
+    turnout,
+)
 
 
 def _leaf(subparsers, name: str, *, help: str, example: str, func) -> argparse.ArgumentParser:
@@ -340,6 +352,27 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     status_cmd.set_defaults(func=power.system_status)
+
+    # -- version / about: local package info, no JMRI contact (issue #72) --
+    version_help = i18n.t("help.group.version")
+    version_cmd = subparsers.add_parser(
+        "version",
+        help=version_help,
+        description=version_help,
+        epilog="example:\n  jmri-cli version",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    version_cmd.set_defaults(func=banner.version_cmd)
+
+    about_help = i18n.t("help.group.about")
+    about_cmd = subparsers.add_parser(
+        "about",
+        help=about_help,
+        description=about_help,
+        epilog="example:\n  jmri-cli about",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    about_cmd.set_defaults(func=banner.about_cmd)
 
     # -- session-start / session-end: composite commands (issue #49) -----
     session_start_help = i18n.t("help.group.session-start")

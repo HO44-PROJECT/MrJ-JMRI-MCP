@@ -27,7 +27,9 @@ Package layout:
     constants.py  Shared constants (state names, id prefixes, ranges).
     _common.py    Small cross-module helpers (cli_throttle_id).
     _match.py     find_regex/find_glob: shared matching for findr/findg leaves.
-    banner.py     Welcome banner shown by -h / --help.
+    banner.py     Welcome banner shown by -h / --help, plus the top-level
+                  `version`/`about` commands (bare package version / name
+                  + version + repo URL, no JMRI contact).
     power.py      power [status|on|off|get|find|findr|findg|default]
                   (jmri_client.py, one-shot HTTP).
     roster.py     roster [list|find|findr|findg|functions] (jmri_client.py).
@@ -85,7 +87,7 @@ from jmri_cli.parser import build_parser
 
 __all__ = ["build_parser", "main"]
 
-_GROUP_NAMES = ["block", "cache", "light", "power", "roster", "sensor", "session-end", "session-start", "signal", "status", "throttle", "turnout"]
+_GROUP_NAMES = ["block", "cache", "light", "power", "roster", "sensor", "session-end", "session-start", "signal", "status", "throttle", "turnout", "version", "about"]
 _SHORTCUT_NAMES = ["speed", "stop", "estop", "forward", "reverse", "engine-start", "engine-stop", "wait"]
 
 

@@ -84,7 +84,9 @@
             "signal": "Contrôler vos mâts de signalisation",
             "status": "Vérification rapide : JMRI est-il joignable, et quel est l'état de l'alimentation",
             "throttle": "Piloter vos locomotives : vitesse, direction, fonctions, lumières",
-            "turnout": "Contrôler vos aiguillages"
+            "turnout": "Contrôler vos aiguillages",
+            "version": "Afficher la version installée de jmri-cli",
+            "about": "Afficher le nom, la version et l'URL du dépôt de jmri-cli"
         },
         "shortcut": {
             "acquire": "Raccourci pour `throttle acquire`",

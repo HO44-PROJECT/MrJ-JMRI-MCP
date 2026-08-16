@@ -84,7 +84,9 @@
             "signal": "Control your signal masts",
             "status": "Quick health check: is JMRI reachable, and what's the power state",
             "throttle": "Drive your locomotives: speed, direction, functions, lights",
-            "turnout": "Control your turnouts"
+            "turnout": "Control your turnouts",
+            "version": "Print the installed jmri-cli version",
+            "about": "Print jmri-cli's name, version, and repo URL"
         },
         "shortcut": {
             "acquire": "Shortcut for `throttle acquire`",

@@ -186,6 +186,42 @@ parse error, since `move` isn't a real one-shot command with its own `-h`
 to fall back on. `speed -h`/`throttle speed -h` mentions this shell-only
 form in its own help text too.
 
+**Selecting a locomotive**: `select <loco>` (name, name fragment, or DCC
+address) picks a locomotive for the rest of the session, so you don't have
+to repeat it on every command; `clear` deselects. The prompt shows the
+selected loco's name:
+
+```
+jmri-cli> select Autorail
+Selected Autorail (address=4) — omit the loco on throttle/roster commands to target it, `clear` to deselect.
+Autorail> stop
+address=4 stopped
+Autorail> speed 40
+address=4 speed=40%
+Autorail> clear
+Cleared selection (Autorail).
+jmri-cli>
+```
+
+Once selected, any command whose loco/name would otherwise be **optional**
+(`stop`, `estop`, `forward`, `reverse`, `on`/`off`, `wait`,
+`engine-start`/`engine-stop`, ...) targets **only** the selected
+locomotive when you omit it — this **replaces** that command's normal
+"every locomotive touched so far this session" bulk fallback for as long
+as a selection is active, it doesn't add to it. Commands whose loco/name is
+normally **mandatory** (`throttle speed`, `roster functions`) also become
+effectively optional: `speed 40` with Autorail selected means
+`speed Autorail 40`. A loco named explicitly on the line always overrides
+the selection for that one command — `speed Boite 40` acts on Boite à Sel
+regardless of what's currently selected, and the selection itself is
+unchanged afterward.
+
+`select` doesn't contact JMRI or acquire a throttle by itself — it only
+resolves the name against the roster and remembers it; the throttle is
+still acquired lazily on the first real command, same as every other
+`throttle` command. Exiting the shell (or `clear`) drops the selection;
+it isn't persisted across shell restarts.
+
 `throttle sniff` is rejected inside the shell with a message pointing you at
 running it in a second terminal instead — it needs its own connection and
 its own indefinite Ctrl-C loop, which would otherwise block the shell's own

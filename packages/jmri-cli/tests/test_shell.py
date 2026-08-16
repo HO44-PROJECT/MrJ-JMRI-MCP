@@ -17,6 +17,7 @@ import pytest
 
 from jmri_cli import completion as completion_module
 from jmri_cli import shell
+from jmri_cli import throttle as throttle_module
 from jmri_cli.parser import build_parser
 
 
@@ -339,6 +340,140 @@ async def test_shell_move_sentence_malformed_prints_error_not_argparse_traceback
     assert err != ""
 
 
+def _stub_roster(monkeypatch, roster_fixture):
+    """Stub jmri_client.get_roster() directly rather than via the
+    mock_roster fixture's respx route: mock_roster's route is keyed to the
+    shared MOCK_JMRI_URL host, but fake_jmri repoints JMRI_URL at its own
+    dynamic 127.0.0.1 port for the WebSocket connection - the two fixtures
+    can't be used together since JMRI_URL is a single env var shared by
+    both the HTTP and WS clients. Every test here that needs both a live
+    shell connection (fake_jmri) and roster resolution (select, or a
+    throttle command dispatched with an injected loco) uses this instead -
+    returning the same {name, address (int)} shape the real get_roster()
+    would, since roster_fixture is still the raw, wrapped ({"type":
+    "rosterEntry", "data": {...}}) JMRI payload.
+
+    Patched on both shell.get_roster AND throttle.get_roster: both modules
+    did `from jmri_core.jmri_client import get_roster`, binding their own
+    local name, so patching jmri_client.get_roster itself wouldn't affect
+    either already-bound reference - throttle.py's _resolve_address() (used
+    by every throttle_* dispatch function) needs its own patch independently
+    of shell.py's `select` handling.
+    """
+    entries = [
+        {**e["data"], "address": int(e["data"]["address"])} for e in roster_fixture
+    ]
+
+    async def fake_get_roster():
+        return entries
+
+    monkeypatch.setattr(shell, "get_roster", fake_get_roster)
+    monkeypatch.setattr(throttle_module, "get_roster", fake_get_roster)
+
+
+async def test_shell_select_confirms_and_sets_prompt(fake_jmri, roster_fixture, capsys, monkeypatch):
+    _no_prompt_needed(monkeypatch)
+    _stub_roster(monkeypatch, roster_fixture)
+    _scripted_lines(monkeypatch, ["select Autorail"])
+
+    await shell.run_shell()
+    out, _ = capsys.readouterr()
+    assert "Autorail" in out
+    assert "address=4" in out
+    assert shell._PROMPT == "jmri-cli> "  # reset again once the shell exits
+
+
+async def test_shell_select_unknown_loco_prints_error(fake_jmri, roster_fixture, capsys, monkeypatch):
+    _no_prompt_needed(monkeypatch)
+    _stub_roster(monkeypatch, roster_fixture)
+    _scripted_lines(monkeypatch, ["select NoSuchLoco"])
+
+    await shell.run_shell()
+    out, err = capsys.readouterr()
+    assert "Autorail" not in out
+    assert err != ""
+
+
+async def test_shell_select_with_no_argument_prints_usage(fake_jmri, capsys, monkeypatch):
+    _no_prompt_needed(monkeypatch)
+    _scripted_lines(monkeypatch, ["select"])
+
+    await shell.run_shell()
+    out, err = capsys.readouterr()
+    assert "usage" in err.lower()
+
+
+async def test_shell_selected_loco_omitted_on_later_speed_command(fake_jmri, roster_fixture, capsys, monkeypatch):
+    """Once selected, a command with an otherwise-mandatory loco positional
+    (`throttle speed`) can omit it entirely - issue #74's core feature."""
+    _no_prompt_needed(monkeypatch)
+    _stub_roster(monkeypatch, roster_fixture)
+    _scripted_lines(monkeypatch, ["select Autorail", "throttle speed 40 --hold 0.05"])
+
+    await shell.run_shell()
+    out, _ = capsys.readouterr()
+    assert "address=4 speed=40%" in out
+
+
+async def test_shell_selected_loco_explicit_loco_still_wins(fake_jmri, roster_fixture, capsys, monkeypatch):
+    """A loco named explicitly on the line overrides the active selection,
+    never gets silently replaced by it."""
+    _no_prompt_needed(monkeypatch)
+    _stub_roster(monkeypatch, roster_fixture)
+    _scripted_lines(
+        monkeypatch,
+        ["select Autorail", "throttle speed 3 40 --hold 0.05"],
+    )
+
+    await shell.run_shell()
+    out, _ = capsys.readouterr()
+    assert "address=3 speed=40%" in out
+    assert "address=4 speed" not in out
+
+
+async def test_shell_selected_loco_replaces_bulk_fallback(fake_jmri, roster_fixture, capsys, monkeypatch):
+    """With a selection active, a command that normally falls back to every
+    cached address (e.g. bare `throttle stop`) targets ONLY the selected
+    loco instead - the selection replaces the bulk fallback, per the
+    validated #74 design, rather than adding to it."""
+    _no_prompt_needed(monkeypatch)
+    _stub_roster(monkeypatch, roster_fixture)
+    _scripted_lines(
+        monkeypatch,
+        [
+            "throttle acquire 3",
+            "throttle speed 3 40 --hold 0.05",
+            "select Autorail",
+            "throttle stop",
+        ],
+    )
+
+    await shell.run_shell()
+    out, _ = capsys.readouterr()
+    assert "address=4 stopped" in out
+    assert "address=3 stopped" not in out
+
+
+async def test_shell_clear_deselects_and_resets_prompt(fake_jmri, roster_fixture, capsys, monkeypatch):
+    _no_prompt_needed(monkeypatch)
+    _stub_roster(monkeypatch, roster_fixture)
+    _scripted_lines(monkeypatch, ["select Autorail", "clear"])
+
+    await shell.run_shell()
+    out, _ = capsys.readouterr()
+    assert "Cleared" in out or "cleared" in out.lower()
+    assert shell._PROMPT == "jmri-cli> "
+
+
+async def test_shell_clear_with_no_selection_warns(fake_jmri, capsys, monkeypatch):
+    _no_prompt_needed(monkeypatch)
+    _scripted_lines(monkeypatch, ["clear"])
+
+    await shell.run_shell()
+    out, err = capsys.readouterr()
+    assert "No locomotive" in err or "no locomotive" in err.lower()
+
+
 async def test_shell_non_throttle_command_runs_unchanged(mock_power, capsys, monkeypatch):
     _no_prompt_needed(monkeypatch)
     _scripted_lines(monkeypatch, ["power status"])
@@ -628,6 +763,41 @@ def test_leaf_names_empty_for_a_leaf_command():
     throttle_parser = shell._subparsers_action(parser).choices["throttle"]
     speed_parser = shell._subparsers_action(throttle_parser).choices["speed"]
     assert shell._leaf_names(speed_parser) == []
+
+
+def test_leaf_node_for_resolves_full_subcommand_path():
+    parser = build_parser()
+    node, consumed = shell._leaf_node_for(parser, ["throttle", "speed", "3", "40"])
+    expected = shell._subparsers_action(parser).choices["throttle"]
+    expected = shell._subparsers_action(expected).choices["speed"]
+    assert node is expected
+    assert consumed == 2
+
+
+def test_leaf_node_for_stops_at_deepest_reached_node_on_unknown_token():
+    parser = build_parser()
+    node, consumed = shell._leaf_node_for(parser, ["throttle", "bogus", "3"])
+    expected = shell._subparsers_action(parser).choices["throttle"]
+    assert node is expected
+    assert consumed == 1
+
+
+def test_inject_selected_loco_fills_empty_mandatory_positional():
+    parser = build_parser()
+    argv = shell._inject_selected_loco(parser, ["throttle", "speed"], "Autorail")
+    assert argv == ["throttle", "speed", "Autorail"]
+
+
+def test_inject_selected_loco_does_not_override_explicit_loco():
+    parser = build_parser()
+    argv = shell._inject_selected_loco(parser, ["throttle", "speed", "3", "40"], "Autorail")
+    assert argv == ["throttle", "speed", "3", "40"]
+
+
+def test_inject_selected_loco_leaves_non_roster_commands_untouched():
+    parser = build_parser()
+    argv = shell._inject_selected_loco(parser, ["power", "on"], "Autorail")
+    assert argv == ["power", "on"]
 
 
 def test_install_completer_noop_without_readline(monkeypatch):

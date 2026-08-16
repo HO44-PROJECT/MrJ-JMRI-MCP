@@ -114,6 +114,7 @@ except ImportError:
 
 from jmri_core import i18n
 from jmri_core.constants.cli import SHELL_EXIT_RAMPDOWN_DEFAULT_SECONDS
+from jmri_core.jmri_client import get_roster, resolve_roster_entry
 from jmri_core.jmri_ws import JmriError, JmriWsClient
 from jmri_core.jmri_ws.ramp import ramp_speed
 
@@ -170,6 +171,8 @@ _SHORTCUT_NAMES = [
     "release",
     "speed",
     "move",
+    "select",
+    "clear",
     "stop",
     "estop",
     "forward",
@@ -254,10 +257,11 @@ def _make_completer(parser):
     erroring — TAB is pressed mid-edit far more often than a line is
     actually ready.
     """
-    # "move" is a shell-only sentence form (issue #27), not a real argparse
-    # leaf, so _leaf_names(parser) doesn't see it - added explicitly so it
-    # completes at the top level like the other shortcuts do.
-    top_level = {*_leaf_names(parser), "move", *_EXIT_WORDS, *_HELP_WORDS}
+    # "move"/"select"/"clear" are shell-only sentence forms (issues #27,
+    # #74), not real argparse leaves, so _leaf_names(parser) doesn't see
+    # them - added explicitly so they complete at the top level like the
+    # other shortcuts do.
+    top_level = {*_leaf_names(parser), "move", "select", "clear", *_EXIT_WORDS, *_HELP_WORDS}
 
     def complete(text: str, state: int) -> str | None:
         buffer = readline.get_line_buffer()[: readline.get_endidx()]
@@ -721,6 +725,94 @@ async def _dispatch_speed_sentence(ns: argparse.Namespace, client: JmriWsClient)
     await throttle_speed(ns, client=client)
 
 
+def _flag_takes_value(node, flag: str) -> bool:
+    """Whether `flag` (e.g. "--hold") consumes the next argv token as its
+    value under `node` - true for an ordinary `store`-style option, false
+    for a `store_true`/`store_false` switch (e.g. "--lights-only"). Used by
+    _count_leaf_positionals_given to skip a flag's value token without
+    miscounting it as one of the leaf's own positionals.
+    """
+    for action in node._optionals._group_actions:
+        if flag in action.option_strings:
+            return action.nargs != 0
+    return False
+
+
+def _count_leaf_positionals_given(node, leaf_args: list[str]) -> int:
+    """How many of `node`'s own positional values are present in
+    `leaf_args` (the portion of argv after the subcommand path) - counting
+    only genuine positional tokens, not `--flag`/`-f` strings or the value
+    token a value-taking flag consumes right after it (e.g. "--hold 0.05"
+    contributes 0, not 1 - "0.05" belongs to --hold, not to a positional).
+    """
+    count = 0
+    skip_next = False
+    for token in leaf_args:
+        if skip_next:
+            skip_next = False
+            continue
+        if token.startswith("-"):
+            skip_next = _flag_takes_value(node, token)
+            continue
+        count += 1
+    return count
+
+
+def _leaf_node_for(parser, argv: list[str]) -> tuple[object, int]:
+    """Walk `parser`'s tree the same way `_make_completer` does, returning
+    the leaf `argv` resolves to (or the deepest node reached, if `argv`
+    doesn't fully resolve) plus how many leading tokens were consumed
+    reaching it - used by `_inject_selected_loco` to find where a leaf's
+    own positionals start.
+    """
+    node = parser
+    consumed = 0
+    for token in argv:
+        action = _subparsers_action(node)
+        if action is None or token not in action.choices:
+            break
+        node = action.choices[token]
+        consumed += 1
+    return node, consumed
+
+
+def _inject_selected_loco(parser, argv: list[str], selected: str) -> list[str]:
+    """Splice `selected` into `argv` as the value for a leaf's first
+    "roster"-tagged positional, if that leaf has one and it's about to be
+    left empty (issue #74's `select <loco>` shell mode).
+
+    Only ever inserts, never overrides a loco the user did type - e.g.
+    `speed Boite 40` (a different loco named explicitly) is untouched.
+    Matches by the leaf's own positional count so it doesn't misfire on
+    commands with no roster positional at all (`power on`, `cache info`,
+    ...) or ones where a roster positional isn't the first (none exist
+    today, but this stays generic rather than hardcoding "index 0").
+
+    The roster positional is always mandatory (nargs=None) wherever it
+    appears in this parser tree, so a bare token count alone can't tell
+    "loco given" from "loco omitted, this token is for the next
+    positional" - e.g. `throttle speed 40` is ambiguous between
+    loco="40" and an omitted loco with speed_percent="40". Resolved in
+    favor of the omitted-loco reading by comparing against how many
+    tokens the OTHER (non-roster) positionals could absorb at most: if
+    every typed token can be fully explained by those (mandatory or
+    optional), the roster slot must still be empty. This is what makes
+    `speed 40` with a loco selected mean "speed_percent=40", matching
+    issue #74's design of `speed` becoming effectively optional once a
+    loco is selected, not just "insert only into a literally empty argv".
+    """
+    node, consumed = _leaf_node_for(parser, argv)
+    positionals = _positionals(node)
+    if not positionals or getattr(positionals[0], "completion_kind", None) != "roster":
+        return argv
+    other_max_absorbable = len(positionals) - 1
+    leaf_args = argv[consumed:]
+    given_count = _count_leaf_positionals_given(node, leaf_args)
+    if given_count > other_max_absorbable:
+        return argv
+    return [*argv[:consumed], selected, *leaf_args]
+
+
 async def run_shell() -> None:
     """Run the interactive shell until the user exits.
 
@@ -736,6 +828,7 @@ async def run_shell() -> None:
     (_confirm_exit and this function's own `finally`), so a hold is never
     silently abandoned mid-flight.
     """
+    global _PROMPT
     parser = build_parser()
     client = JmriWsClient()
     _load_history()
@@ -744,6 +837,7 @@ async def run_shell() -> None:
     print(i18n.t("cli.shell_welcome"))
 
     pending_lines: list[str] = []
+    selected: dict | None = None
 
     try:
         while True:
@@ -830,6 +924,44 @@ async def run_shell() -> None:
                 print(i18n.t("cli.shell_move_sentence_invalid"), file=sys.stderr)
                 continue
 
+            # "select <loco>" / "clear" - shell-only sentence forms (issue
+            # #74) that store a per-session selected locomotive so later
+            # commands can omit the loco positional entirely. Like "move"
+            # above, neither is a real argparse leaf, so they're handled
+            # here before parsing rather than via the parser tree.
+            if argv and argv[0] == "select":
+                if len(argv) != 2 or not argv[1]:
+                    print(i18n.t("cli.shell_select_usage"), file=sys.stderr)
+                    continue
+                try:
+                    roster = await get_roster()
+                    entry = resolve_roster_entry(argv[1], roster)
+                except JmriError as exc:
+                    print(i18n.error(exc), file=sys.stderr)
+                    continue
+                selected = entry
+                _PROMPT = f"{entry['name']}> "
+                print(
+                    i18n.t(
+                        "cli.shell_select_confirm",
+                        name=entry["name"],
+                        address=entry["address"],
+                    )
+                )
+                continue
+
+            if stripped == "clear":
+                if selected is None:
+                    print(i18n.t("cli.shell_clear_no_selection"), file=sys.stderr)
+                else:
+                    print(i18n.t("cli.shell_clear_confirm", name=selected["name"]))
+                    selected = None
+                    _PROMPT = "jmri-cli> "
+                continue
+
+            if selected is not None:
+                argv = _inject_selected_loco(parser, argv, selected["name"])
+
             try:
                 args = parser.parse_args(argv)
             except SystemExit:
@@ -841,6 +973,7 @@ async def run_shell() -> None:
             except JmriError as exc:
                 print(i18n.error(exc), file=sys.stderr)
     finally:
+        _PROMPT = "jmri-cli> "
         _save_history()
         await _cancel_pending_holds()
         await _release_held_throttles(client)

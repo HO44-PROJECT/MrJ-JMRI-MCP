@@ -88,7 +88,7 @@ from jmri_cli.parser import build_parser
 __all__ = ["build_parser", "main"]
 
 _GROUP_NAMES = ["block", "cache", "light", "power", "roster", "sensor", "session-end", "session-start", "signal", "status", "throttle", "turnout", "version", "about"]
-_SHORTCUT_NAMES = ["speed", "stop", "estop", "forward", "reverse", "engine-start", "engine-stop", "wait"]
+_SHORTCUT_NAMES = ["speed", "stop", "estop", "forward", "reverse", "engine-start", "engine-stop", "function-on", "function-off", "wait"]
 
 
 def _command_list() -> str:

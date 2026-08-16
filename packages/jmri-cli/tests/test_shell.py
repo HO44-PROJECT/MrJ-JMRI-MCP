@@ -646,13 +646,21 @@ def test_shell_history_persists_across_load_save_cycles(monkeypatch, tmp_path):
 # as a real TAB press would.
 
 
-def _completions(monkeypatch, buffer, text):
-    """All candidates complete() would offer for `text` at end of `buffer`."""
+def _completions(monkeypatch, buffer, text, *, selected=None):
+    """All candidates complete() would offer for `text` at end of `buffer`.
+
+    `selected`, if given, is the loco name run_shell()'s own `selected`
+    state would hold after a `select <loco>` - passed through to
+    _make_completer's get_selected so tests can exercise completion as it
+    behaves once a locomotive is selected, without driving run_shell()
+    itself (these tests are pure argparse-tree introspection, see the
+    module docstring).
+    """
     if shell.readline is None:
         pytest.skip("readline not available on this platform")
     monkeypatch.setattr(shell.readline, "get_line_buffer", lambda: buffer)
     monkeypatch.setattr(shell.readline, "get_endidx", lambda: len(buffer))
-    complete = shell._make_completer(build_parser())
+    complete = shell._make_completer(build_parser(), get_selected=lambda: selected)
     results = []
     state = 0
     while (match := complete(text, state)) is not None:
@@ -860,6 +868,21 @@ def test_completion_offers_roster_name_on_top_level_shortcut(monkeypatch, mock_r
     assert any(r.strip() == "Autorail" for r in results)
 
 
+def test_completion_offers_roster_name_on_select(monkeypatch, mock_roster):
+    """"select" is a shell-only sentence form (issue #74), never a real
+    argparse leaf, so its own loco argument needs the same special-cased
+    roster-name completion top-level shortcuts get for free via
+    _shortcut()'s Action-copying (see the test above) — this is the direct
+    proof for select's own hand-added special case in _make_completer."""
+    results = _completions(monkeypatch, "select A", "A")
+    assert any(r.strip() == "Autorail" for r in results)
+
+
+def test_completion_offers_roster_name_on_function_on_shortcut(monkeypatch, mock_roster):
+    results = _completions(monkeypatch, "function-on A", "A")
+    assert any(r.strip() == "Autorail" for r in results)
+
+
 def test_completion_offers_light_name(monkeypatch, mock_lights):
     results = _completions(monkeypatch, "light on ", "")
     assert len(results) > 0
@@ -924,6 +947,39 @@ def test_completion_offers_function_range_for_unlabeled_loco_on_throttle_on(
     accept a plain number regardless of labels."""
     results = _completions(monkeypatch, "throttle on 'Boite à Sel' F1", "F1")
     assert {r.strip() for r in results} == {"F1", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17", "F18", "F19"}
+
+
+def test_completion_with_selected_loco_offers_function_labels_not_roster_names(
+    monkeypatch, mock_roster
+):
+    """With a loco selected (issue #74's `select`), `function-on <TAB>`
+    must complete the FUNCTION slot (this loco's labeled functions) rather
+    than still offering roster names for the loco slot the selection
+    already fills - the completer has no visibility into run_shell()'s own
+    `selected` state by default, so this only works once get_selected is
+    wired through (see _make_completer)."""
+    results = _completions(monkeypatch, "function-on Lumi", "Lumi", selected="Autorail")
+    assert any("Lumières avant" in r for r in results)
+    assert not any(r.strip() == "Autorail" for r in results)
+
+
+def test_completion_with_selected_loco_offers_bare_function_range(monkeypatch, mock_roster):
+    results = _completions(monkeypatch, "function-off F", "F", selected="Autorail")
+    assert any(r.strip() == "F0" for r in results)
+    assert any(r.strip() == "F28" for r in results)
+
+
+def test_completion_with_selected_loco_explicit_loco_still_wins(monkeypatch, mock_roster):
+    """A loco typed explicitly on the line must still be treated as the
+    loco slot (not skipped/double counted) even with a different loco
+    selected - matches _inject_selected_loco's own "never override an
+    explicit loco" rule at dispatch time."""
+    results = _completions(
+        monkeypatch, "function-on 'Boite à Sel' F1", "F1", selected="Autorail"
+    )
+    assert {r.strip() for r in results} == {
+        "F1", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17", "F18", "F19"
+    }
 
 
 def test_completion_repeated_tab_after_quoted_common_prefix_does_not_stack_quotes(

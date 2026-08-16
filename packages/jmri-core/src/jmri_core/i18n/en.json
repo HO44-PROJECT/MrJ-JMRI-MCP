@@ -101,6 +101,8 @@
             "reverse": "Shortcut for `throttle reverse`",
             "engine-start": "Shortcut for `throttle engine-start`",
             "engine-stop": "Shortcut for `throttle engine-stop`",
+            "function-on": "Shortcut for `throttle on`",
+            "function-off": "Shortcut for `throttle off`",
             "wait": "Shortcut for `throttle wait`"
         },
         "sort": {

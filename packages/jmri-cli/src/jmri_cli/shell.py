@@ -179,6 +179,8 @@ _SHORTCUT_NAMES = [
     "reverse",
     "engine-start",
     "engine-stop",
+    "function-on",
+    "function-off",
 ]
 
 
@@ -244,7 +246,7 @@ def _positional_completion_kind(node, consumed_count: int) -> str | None:
     return getattr(positionals[consumed_count], "completion_kind", None)
 
 
-def _make_completer(parser):
+def _make_completer(parser, get_selected=lambda: None):
     """Build a readline completer function closed over `parser`.
 
     Re-parses the in-progress line (via shlex, same as the real dispatch
@@ -256,6 +258,13 @@ def _make_completer(parser):
     quotes, still being typed) falls back to no completions rather than
     erroring — TAB is pressed mid-edit far more often than a line is
     actually ready.
+
+    `get_selected`: called on every TAB press to read run_shell()'s current
+    `selected` loco (name, or None) — a zero-arg callable rather than a
+    plain value since this completer is installed once up front (before
+    `select`/`clear` can even run) while the selection changes throughout
+    the session; a callable is the only way this closure can see a value
+    that doesn't exist yet at install time and keeps changing after.
     """
     # "move"/"select"/"clear" are shell-only sentence forms (issues #27,
     # #74), not real argparse leaves, so _leaf_names(parser) doesn't see
@@ -335,6 +344,36 @@ def _make_completer(parser):
                 break
             node = action.choices[token]
 
+        # A selected loco (issue #74's `select`) implicitly fills a leaf's
+        # first "roster"-tagged positional the same way _inject_selected_loco
+        # splices it into argv at dispatch time - completion needs the same
+        # reasoning so the NEXT slot (e.g. `function-on`'s function argument)
+        # completes correctly instead of still offering loco names for a
+        # slot the user no longer has to type. Mirrors
+        # _inject_selected_loco's own given-vs-absorbable disambiguation
+        # (see its docstring): only bumps past the roster slot when every
+        # token typed so far - PLUS the one currently being completed,
+        # which _inject_selected_loco never has to account for since it
+        # only ever runs on a finished line - can be fully explained by the
+        # leaf's OTHER positionals, i.e. the roster slot is still genuinely
+        # empty. Without the +1, a fully-explicit "function-on 'Boite à
+        # Sel' F1<TAB>" would look identical to the 1-token ambiguous case
+        # while F1 is still being typed, wrongly bumping past a loco that
+        # WAS typed.
+        selected_loco = get_selected() if node is not parser else None
+        loco_slot_filled_by_selection = False
+        if selected_loco is not None:
+            leaf_positionals = _positionals(node)
+            given_count = positionals_consumed + (1 if still_typing_last_token else 0)
+            other_max_absorbable = len(leaf_positionals) - 1
+            if (
+                leaf_positionals
+                and getattr(leaf_positionals[0], "completion_kind", None) == "roster"
+                and given_count <= other_max_absorbable
+            ):
+                positionals_consumed += 1
+                loco_slot_filled_by_selection = True
+
         # "'"/'"' are pulled out of completer_delims by _install_completer
         # (see there for why), so once this completer has inserted a quote,
         # readline's own `text` for the NEXT TAB includes that leading quote
@@ -347,7 +386,22 @@ def _make_completer(parser):
         flag_text = text[1:] if text[:1] in ("'", '"') else text
 
         entity_matches: list[str] = []
-        if node is parser:
+        if node is parser and typed_tokens == ["select"]:
+            # "select" is a shell-only sentence form (issue #74), never a
+            # real argparse leaf, so the tree-walk above can't advance past
+            # `parser` for it the way it does for e.g. "throttle on" - its
+            # own loco argument would otherwise fall into the plain
+            # top_level branch below (command names, not roster names).
+            # Special-cased here the same way signal_aspect/function are
+            # below, just one level up since select has no leaf node at all.
+            candidates = set()
+            value_lower = in_progress_value.lower()
+            entity_matches = sorted(
+                name
+                for name in completion._names_for("roster")
+                if name.lower().startswith(value_lower)
+            )
+        elif node is parser:
             candidates = top_level
         elif flag_text.startswith("-"):
             candidates = _option_strings(node)
@@ -372,10 +426,18 @@ def _make_completer(parser):
                     # already typed as this leaf's OWN positional 0 - not
                     # looked up by _names_for, which has no notion of "the
                     # value typed for a different positional on this same
-                    # line".
-                    prior_value = (
-                        typed_tokens[-positionals_consumed] if positionals_consumed >= 1 else ""
-                    )
+                    # line". When that positional was never actually typed
+                    # but implicitly filled by a `select`ed loco instead
+                    # (see above), its value never appeared in typed_tokens
+                    # at all - use the selection directly rather than
+                    # indexing into typed_tokens, which would grab the
+                    # wrong token (or go out of range).
+                    if loco_slot_filled_by_selection and positionals_consumed == 1:
+                        prior_value = selected_loco
+                    else:
+                        prior_value = (
+                            typed_tokens[-positionals_consumed] if positionals_consumed >= 1 else ""
+                        )
                     if kind == "signal_aspect":
                         names = completion._names_for_signal_aspect(prior_value)
                     else:
@@ -442,11 +504,11 @@ def _make_completer(parser):
     return complete
 
 
-def _install_completer(parser) -> None:
+def _install_completer(parser, get_selected=lambda: None) -> None:
     """Enable TAB completion at the shell prompt, if readline is available."""
     if readline is None:
         return
-    readline.set_completer(_make_completer(parser))
+    readline.set_completer(_make_completer(parser, get_selected))
     # readline's default completer_delims treats "-" as a word boundary,
     # which splits "--rampup" into a bare word after the dashes - this is
     # what silently broke both flag matching and the trailing space
@@ -832,12 +894,18 @@ async def run_shell() -> None:
     parser = build_parser()
     client = JmriWsClient()
     _load_history()
-    _install_completer(parser)
-    print(banner())
-    print(i18n.t("cli.shell_welcome"))
 
     pending_lines: list[str] = []
     selected: dict | None = None
+
+    # Declared before _install_completer so the completer's get_selected
+    # closure can read `selected`'s current value on every TAB press
+    # (issue: `select`ed-loco completion) even though it's reassigned by
+    # the "select"/"clear" handling further down - a closure captures the
+    # variable itself, not a snapshot, so later reassignment is visible.
+    _install_completer(parser, get_selected=lambda: selected["name"] if selected else None)
+    print(banner())
+    print(i18n.t("cli.shell_welcome"))
 
     try:
         while True:

@@ -1993,6 +1993,43 @@ async def test_throttle_on_no_function_no_labels_is_explicit_error(fake_jmri, mo
     assert "no labeled functions" in err
 
 
+async def test_throttle_on_f_prefixed_function_number_matches(fake_jmri, monkeypatch, capsys):
+    # "F0" must resolve as an explicit function number, not fall through to
+    # label-fragment matching — TAB-completion and the tool's own status
+    # output both print function references as "F<n>", so typing that back
+    # must work even though it isn't a bare digit string.
+    async def fake_get_roster():
+        return [{"address": 4, "name": "Autorail"}]
+
+    async def fake_get_labels(name):
+        return {0: "Feux avants", 1: "Lumières cabine", 2: "Feux arrières"}
+
+    monkeypatch.setattr("jmri_cli.throttle.get_roster", fake_get_roster)
+    monkeypatch.setattr("jmri_cli.throttle.get_roster_function_labels", fake_get_labels)
+
+    code, out, _ = await run(capsys, "throttle", "on", "4", "F0")
+    assert code == 0
+    assert "address=4 F0=on" in out
+    assert "F1" not in out
+    assert "F2" not in out
+
+
+async def test_throttle_on_lowercase_f_prefixed_function_number_matches(fake_jmri, monkeypatch, capsys):
+    # Same as above but lowercase "f0" — resolution is case-insensitive.
+    async def fake_get_roster():
+        return [{"address": 4, "name": "Autorail"}]
+
+    async def fake_get_labels(name):
+        return {0: "Feux avants", 1: "Lumières cabine", 2: "Feux arrières"}
+
+    monkeypatch.setattr("jmri_cli.throttle.get_roster", fake_get_roster)
+    monkeypatch.setattr("jmri_cli.throttle.get_roster_function_labels", fake_get_labels)
+
+    code, out, _ = await run(capsys, "throttle", "on", "4", "f0")
+    assert code == 0
+    assert "address=4 F0=on" in out
+
+
 def _patch_autorail_roster(monkeypatch):
     async def fake_get_roster():
         return [{"address": 2, "name": "141R"}, {"address": 4, "name": "Autorail"},

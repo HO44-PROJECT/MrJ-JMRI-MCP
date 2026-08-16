@@ -65,7 +65,14 @@ def _leaf(subparsers, name: str, *, help: str, example: str, func) -> argparse.A
     return sub
 
 
-def _shortcut(subparsers, name: str, source: argparse.ArgumentParser, *, example: str) -> None:
+def _shortcut(
+    subparsers,
+    name: str,
+    source: argparse.ArgumentParser,
+    *,
+    example: str,
+    source_name: str | None = None,
+) -> None:
     """Register a top-level shortcut that mirrors an existing `throttle <leaf>` parser.
 
     Copies `source`'s positional/optional arguments (and its `func`
@@ -75,22 +82,28 @@ def _shortcut(subparsers, name: str, source: argparse.ArgumentParser, *, example
     duplicated. Purely additive: `source` itself is untouched, so
     `jmri-cli throttle <leaf>` keeps working exactly as before.
 
-    Only covers the small set of everyday verbs named in issue #45
-    (speed/stop/estop/forward/reverse/engine-start/engine-stop) — `on`/
-    `off` were deliberately left out of that set, since bare `jmri-cli
-    on`/`off` at the top level would read ambiguously against the
-    already-existing `power on`/`power off` group.
+    Covers the everyday verbs named in issue #45
+    (speed/stop/estop/forward/reverse/engine-start/engine-stop) plus
+    function-on/function-off. Bare `on`/`off` are still deliberately left
+    out, since bare `jmri-cli on`/`off` at the top level would read
+    ambiguously against the already-existing `power on`/`power off` group
+    — `function-on`/`function-off` name the target explicitly instead.
 
     Args:
         subparsers: The root parser's subparsers action.
-        name: The shortcut's top-level name (matches `source`'s leaf name).
-        source: The already-built `throttle <name>` subparser to mirror.
+        name: The shortcut's top-level name.
+        source: The already-built `throttle <leaf>` subparser to mirror.
         example: A full `jmri-cli <name> ...` command string for the epilog.
+        source_name: `source`'s own leaf name, if different from `name`
+            (e.g. `function-on` mirrors `throttle on`) — used in the
+            "shortcut for `throttle <source_name>`" help text so it names
+            a command that actually exists. Defaults to `name`.
     """
+    source_name = source_name if source_name is not None else name
     shortcut = subparsers.add_parser(
         name,
-        help=f"{source.description} (shortcut for `throttle {name}`)",
-        description=f"{source.description} (shortcut for `throttle {name}`)",
+        help=f"{source.description} (shortcut for `throttle {source_name}`)",
+        description=f"{source.description} (shortcut for `throttle {source_name}`)",
         epilog=f"example:\n  {example}",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -753,8 +766,11 @@ def build_parser() -> argparse.ArgumentParser:
     # -- top-level shortcuts for the everyday throttle verbs (issue #45) --
     # Additive only: each mirrors an already-built `throttle <leaf>` parser
     # above, so `jmri-cli speed 3 40` and `jmri-cli throttle speed 3 40`
-    # are the exact same command. on/off deliberately excluded — see
-    # _shortcut()'s docstring for why.
+    # are the exact same command. Bare on/off deliberately excluded — see
+    # _shortcut()'s docstring for why — but function-on/function-off (named
+    # per the user's own correction, not just "lights", since functions
+    # aren't always lights) give `select`ed-loco function control the same
+    # shortcut convenience as speed/stop/forward/reverse.
     _shortcut(subparsers, "acquire", acquire, example="jmri-cli acquire 3")
     _shortcut(subparsers, "release", release, example="jmri-cli release 3")
     _shortcut(subparsers, "speed", speed, example="jmri-cli speed 3 40")
@@ -764,6 +780,16 @@ def build_parser() -> argparse.ArgumentParser:
     _shortcut(subparsers, "reverse", reverse, example="jmri-cli reverse 3")
     _shortcut(subparsers, "engine-start", engine_start_cmd, example="jmri-cli engine-start 3")
     _shortcut(subparsers, "engine-stop", engine_stop_cmd, example="jmri-cli engine-stop")
+    _shortcut(
+        subparsers, "function-on", on_fn, example="jmri-cli function-on 3 F0", source_name="on"
+    )
+    _shortcut(
+        subparsers,
+        "function-off",
+        off_fn,
+        example="jmri-cli function-off 3 F0",
+        source_name="off",
+    )
     _shortcut(subparsers, "wait", wait_cmd, example="jmri-cli wait 3")
 
     # -- light: bare = list; on/off take an optional fuzzy target -----

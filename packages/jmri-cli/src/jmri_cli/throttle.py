@@ -1081,11 +1081,14 @@ async def _resolve_function_numbers(
 ) -> list[int]:
     """Resolve a CLI-typed function reference to one or more function numbers.
 
-    `function` may be a bare number ("1"), a label fragment matched
-    against this loco's roster-set function labels ("phares"), or None
-    (every labeled function for this loco). Raises JmriError if a
-    label/None lookup finds nothing — see throttle_on/throttle_off for why
-    this deliberately does NOT fall back to F0 in that case.
+    `function` may be a bare number ("1"), an "F"-prefixed number ("F1",
+    case-insensitive — the same form TAB-completion offers and `on`/`off`'s
+    own status output prints, so typing back exactly what was just shown
+    must work), a label fragment matched against this loco's roster-set
+    function labels ("phares"), or None (every labeled function for this
+    loco). Raises JmriError if a label/None lookup finds nothing — see
+    throttle_on/throttle_off for why this deliberately does NOT fall back
+    to F0 in that case.
 
     `lights_only`, when True, restricts a None/label-fragment lookup to
     functions whose label matches a light keyword (see
@@ -1093,8 +1096,12 @@ async def _resolve_function_numbers(
     the MCP server's set_loco_lights tool. Ignored for a bare function
     number, which is always explicit regardless of its label.
     """
-    if function is not None and function.strip().lstrip("-").isdigit():
-        n = int(function.strip())
+    stripped = function.strip() if function is not None else None
+    numeric = stripped
+    if numeric is not None and numeric[:1].casefold() == "f":
+        numeric = numeric[1:]
+    if numeric is not None and numeric.lstrip("-").isdigit():
+        n = int(numeric)
         if not (MIN_FUNCTION_NUMBER <= n <= MAX_FUNCTION_NUMBER):
             raise JmriError(
                 "invalid_function_number_range",

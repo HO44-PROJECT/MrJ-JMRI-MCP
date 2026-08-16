@@ -101,6 +101,8 @@
             "reverse": "Raccourci pour `throttle reverse`",
             "engine-start": "Raccourci pour `throttle engine-start`",
             "engine-stop": "Raccourci pour `throttle engine-stop`",
+            "function-on": "Raccourci pour `throttle on`",
+            "function-off": "Raccourci pour `throttle off`",
             "wait": "Raccourci pour `throttle wait`"
         },
         "sort": {

@@ -188,8 +188,9 @@ form in its own help text too.
 
 **Selecting a locomotive**: `select <loco>` (name, name fragment, or DCC
 address) picks a locomotive for the rest of the session, so you don't have
-to repeat it on every command; `clear` deselects. The prompt shows the
-selected loco's name:
+to repeat it on every command; `clear` deselects. TAB-completes roster names
+on its own argument, same as `speed`/other commands taking a loco. The
+prompt shows the selected loco's name:
 
 ```
 jmri-cli> select Autorail
@@ -198,14 +199,16 @@ Autorail> stop
 address=4 stopped
 Autorail> speed 40
 address=4 speed=40%
+Autorail> function-on F0
+address=4 F0=on
 Autorail> clear
 Cleared selection (Autorail).
 jmri-cli>
 ```
 
 Once selected, any command whose loco/name would otherwise be **optional**
-(`stop`, `estop`, `forward`, `reverse`, `on`/`off`, `wait`,
-`engine-start`/`engine-stop`, ...) targets **only** the selected
+(`stop`, `estop`, `forward`, `reverse`, `function-on`/`function-off`,
+`wait`, `engine-start`/`engine-stop`, ...) targets **only** the selected
 locomotive when you omit it — this **replaces** that command's normal
 "every locomotive touched so far this session" bulk fallback for as long
 as a selection is active, it doesn't add to it. Commands whose loco/name is
@@ -215,6 +218,15 @@ effectively optional: `speed 40` with Autorail selected means
 the selection for that one command — `speed Boite 40` acts on Boite à Sel
 regardless of what's currently selected, and the selection itself is
 unchanged afterward.
+
+TAB-completion knows about the selection too: with a loco selected,
+`function-on <TAB>` skips straight to that loco's own function numbers and
+labels instead of still offering roster names for the loco slot you no
+longer have to type — same context-dependent function completion
+`throttle on <loco> <TAB>` already gives once a loco is typed explicitly.
+Typing a loco explicitly on the line (overriding the selection for that
+command, as above) is still recognized correctly and completes its own
+function slot, not the selected loco's.
 
 `select` doesn't contact JMRI or acquire a throttle by itself — it only
 resolves the name against the roster and remembers it; the throttle is
@@ -1032,12 +1044,14 @@ loco missing `--hold` is reported and skipped without aborting the others.
 ## `jmri-cli throttle on [loco] [function]` / `throttle off [loco] [function]`
 
 Turn one or more decoder functions on or off. `[function]` may be a bare
-number (`0`-`28`), a fragment of a roster-set function label (e.g. `"phares"`
-matches a label containing it), or **omitted entirely to act on every
-labeled function for this loco**. There is no F0-is-headlight fallback:
-F-number meaning is decoder/roster-specific, not a protocol guarantee — a
-loco with no labeled functions and no function number given is a clear
-error asking for one, not a guess.
+number (`0`-`28`), the same number `F`-prefixed and case-insensitive
+(`F0`/`f0` — the exact form TAB-completion offers and this command's own
+output prints, so typing one back always works), a fragment of a
+roster-set function label (e.g. `"phares"` matches a label containing it),
+or **omitted entirely to act on every labeled function for this loco**.
+There is no F0-is-headlight fallback: F-number meaning is decoder/roster-
+specific, not a protocol guarantee — a loco with no labeled functions and
+no function number given is a clear error asking for one, not a guess.
 
 With `[loco]` also omitted, applies to **every locomotive `state.py`'s
 local cache knows about** — same "loco optional, defaults to everything"
@@ -1238,7 +1252,7 @@ JMRI's own live-push cache inside `jmri_ws.py`, distinct from the
 lives only within one connection's lifetime, the latter persists across CLI
 invocations.)
 
-## Top-level shortcuts: `jmri-cli acquire` / `release` / `speed` / `stop` / `estop` / `forward` / `reverse` / `engine-start` / `engine-stop` / `wait`
+## Top-level shortcuts: `jmri-cli acquire` / `release` / `speed` / `stop` / `estop` / `forward` / `reverse` / `engine-start` / `engine-stop` / `function-on` / `function-off` / `wait`
 
 The everyday throttle verbs are also available directly at the top level,
 without the `throttle` prefix — `jmri-cli speed 3 40` is exactly
@@ -1273,6 +1287,12 @@ address=3 started (forward, 3 light function(s) on)
 
 $ jmri-cli engine-stop 3
 address=3 stopped (forward, lights off, released)
+
+$ jmri-cli function-on 3 F0
+address=3 F0=on
+
+$ jmri-cli function-off 3 F0
+address=3 F0=off
 ```
 
 ```
@@ -1283,15 +1303,19 @@ address=3 released
 
 These work identically one-shot and inside the interactive shell (the shell
 parses every typed line with this same parser, so no separate wiring was
-needed). `on`/`off` are **not** available as top-level shortcuts — bare
+needed). Bare `on`/`off` are **not** available as top-level shortcuts — bare
 `jmri-cli on`/`off` would read ambiguously against the already-existing
-`power on`/`power off` group, so those two stay under `throttle on [loco]
-[function]` / `throttle off [loco] [function]` only. The full `throttle
-<verb>` forms keep working unchanged; the shortcuts are purely additive and
-listed in their own `shortcuts:` block under `jmri-cli -h`'s main `commands:`
-list (and the shell's own `help`), separate from the command groups so the
-two aren't confused. `jmri-cli <shortcut> -h` gives the same full help as
-the `throttle` form.
+`power on`/`power off` group — so function control uses the explicitly named
+`function-on [loco] [function]` / `function-off [loco] [function]` instead,
+mirroring `throttle on [loco] [function]` / `throttle off [loco] [function]`
+exactly (same [loco]-optional selected-locomotive fallback as `stop`/
+`forward`/`reverse`, same function-reference resolution — see "Function
+reference resolution" below). The full `throttle <verb>` forms keep working
+unchanged; the shortcuts are purely additive and listed in their own
+`shortcuts:` block under `jmri-cli -h`'s main `commands:` list (and the
+shell's own `help`), separate from the command groups so the two aren't
+confused. `jmri-cli <shortcut> -h` gives the same full help as the `throttle`
+form.
 
 `move` is listed alongside these shortcuts in the shell's own `help`, but
 it's not a real argparse command like the others — it only exists as the

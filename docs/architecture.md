@@ -1114,7 +1114,17 @@ of the existing plain-float-means-seconds convention (a bare number is
 unchanged). `move`'s tokenizer differs only in argument order (loco, then
 an optional leading direction keyword, then the same `[at] <pct> [for D]
 [up D] [down D]` tail `_parse_speed_sentence` already parses — reused via a
-direct call, not duplicated).
+direct call, not duplicated). `_parse_speed_sentence` rejects a leading
+token that is itself a member of `_SENTENCE_KEYWORDS` rather than accepting
+it as a literal (nonsense) loco name — this is what lets the selection
+fallback below tell "loco omitted" apart from "loco explicitly given".
+
+Both sentence forms honor an active `select`ion the same way every other
+optional-loco command does: `_parse_sentence_with_selection(parse_fn,
+tokens, selected)` tries `parse_fn(tokens)` first (explicit loco), and only
+falls back to `parse_fn([selected, *tokens])` if that fails and a
+selection exists. `run_shell()`'s dispatch calls this wrapper instead of
+`_parse_speed_sentence`/`_parse_move_sentence` directly, for both forms.
 
 `_dispatch_speed_sentence` is deliberately **two independent, sequential
 calls to the existing, unmodified `throttle_direction`/`throttle_speed`**
@@ -1208,6 +1218,36 @@ word (e.g. "throttle spe"+TAB+"3" producing "throttle speed3" instead of
 delimiter characters as word boundaries for completion purposes, and `-`
 being one by default splits a flag like `--rampup` into a bare word after
 the dashes, breaking prefix matching against `_option_strings`.
+
+**Sentence-form completion.** `move` is never a real argparse leaf, so the
+tree-walk above can never advance `node` past `parser` for it — every word
+of a `move` line, not just its first, is seen with `node is parser`. The
+completer special-cases any `typed_tokens[:1] == ["move"]` line before the
+generic `node is parser: candidates = top_level` branch (an earlier version
+of this check only matched `typed_tokens == ["move"]`, i.e. exactly one
+token, so the second word onward fell through to the top-level dump — fixed
+after being live-reported). Within that special case, the loco slot (first
+word, or implicitly filled by a `select`ed loco — see
+`loco_slot_filled_by_selection`) gets roster-name matches same as before;
+every word after that is delegated to `_sentence_tail_completions`.
+
+`_sentence_tail_completions(tail_tokens, *, leading_direction)` walks the
+same `at`/`for`/`up`/`down`/`forward`/`reverse` grammar
+`_parse_speed_sentence`/`_parse_move_sentence` parse, one token at a time,
+to determine which keywords are still legal next — rather than re-deriving
+the grammar separately, so completion can never offer something the parser
+would then reject. `leading_direction=True` is `move`'s shape (direction
+keyword first, before `at`/the percentage); `leading_direction=False` is
+`speed`'s (direction keyword last, after every duration keyword+value
+pair, and terminates the sentence — nothing legally follows it). A
+percentage or duration value itself is never completable (free-form
+numbers), so the function returns an empty set at those positions — this
+is also why a bare `for`/`up`/`down` with no value token following yet
+(`mid_duration_value`) offers nothing rather than another keyword.
+`speed`'s own real argparse leaf (`throttle speed`) gains the same
+completions via a small addition in the generic leaf branch, gated on
+`typed_tokens[:1] == ["speed"]` (or `["throttle", "speed"]`) so it only
+fires for that one leaf.
 
 **Ramping** (`ramp_speed`, `execute_speed_change`, both in the shared module
 `jmri_ws/ramp.py` — moved out of `jmri_cli/throttle.py` when `tools/throttle.py`

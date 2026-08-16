@@ -401,6 +401,45 @@ def _make_completer(parser, get_selected=lambda: None):
                 for name in completion._names_for("roster")
                 if name.lower().startswith(value_lower)
             )
+        elif node is parser and typed_tokens[:1] == ["move"]:
+            # "move" is a shell-only sentence form (issue #27), like
+            # "select" above never a real argparse leaf, so the tree-walk
+            # above can never advance `node` past `parser` for it - EVERY
+            # word of a "move" line, not just its first, is seen with
+            # `node is parser`. Without this branch, any word past the
+            # first (the percentage, "at", "for 5s", ...) fell through to
+            # the plain `node is parser` branch below and offered the full
+            # top-level command list instead - live-reported as "TAB after
+            # `move Autorail ` dumps every command name", i.e. "completion
+            # doesn't work for move at all".
+            #
+            # "move"'s own grammar: <loco> [forward|reverse] [at] <pct>
+            # [for D] [up D] [down D] (see _parse_move_sentence). The loco
+            # slot (word 1, or implicitly filled by a `select`ed loco) gets
+            # roster-name matches, same as before. Every word after that is
+            # a keyword/percentage/duration - percentages/durations aren't
+            # completable (they're free-form numbers), but the KEYWORDS
+            # themselves now are, via _sentence_tail_completions, rather
+            # than being silently unsupported the way this branch's first
+            # version left them (reported live as "why doesn't move
+            # complete its own syntax like everything else").
+            candidates = set()
+            loco_given = typed_tokens != ["move"] or get_selected() is not None
+            if not loco_given:
+                value_lower = in_progress_value.lower()
+                entity_matches = sorted(
+                    name
+                    for name in completion._names_for("roster")
+                    if name.lower().startswith(value_lower)
+                )
+            else:
+                # tail = everything after "move" and the loco token, minus
+                # the loco token itself when it was actually typed (not
+                # implicitly filled by selection - that token never
+                # appears in typed_tokens at all).
+                loco_typed = typed_tokens != ["move"]
+                tail = typed_tokens[2:] if loco_typed else typed_tokens[1:]
+                candidates = _sentence_tail_completions(tail, leading_direction=True)
         elif node is parser:
             candidates = top_level
         elif flag_text.startswith("-"):
@@ -411,6 +450,34 @@ def _make_completer(parser, get_selected=lambda: None):
             # at a leaf still needs its --flags offered (e.g. "speed 3 40"
             # then bare TAB), not just once the user has already typed "-".
             candidates = {*_leaf_names(node), *_option_strings(node)}
+            if (
+                (typed_tokens[:1] == ["speed"] or typed_tokens[:2] == ["throttle", "speed"])
+                and positionals_consumed >= 1
+            ):
+                # `speed`'s sentence form (issue #27) is a friendlier
+                # alternative to its own --hold/--rampup/--rampdown flags
+                # (already in `candidates` above via _option_strings) but,
+                # unlike them, was never completable at all - the flags'
+                # presence made this leaf look fully covered, but "at"/
+                # "for"/"up"/"down"/"forward"/"reverse" are equally valid
+                # syntax here and got no completion support whatsoever
+                # (reported live for "move", which has no argparse leaf to
+                # hide behind - this leaf-level gap is the same bug for
+                # "speed"). `positionals_consumed >= 1` (not 2): the pct
+                # positional itself only reports .completion_kind None (no
+                # entity list), so this still needs to fire once the loco
+                # alone is given/selected, to offer "at" pre-pct too - see
+                # _sentence_tail_completions leading_direction=False, which
+                # models the pct slot itself the same way regardless. The
+                # loco's own token is excluded from `tail` - when it was
+                # implicitly filled by selection (loco_slot_filled_by_selection)
+                # it never appeared in typed_tokens to begin with, so only
+                # positionals_consumed - 1 of the leaf's OWN typed tokens
+                # are the tail; when typed explicitly, the same slice just
+                # drops that one token too.
+                own_typed = typed_tokens[-positionals_consumed:] if positionals_consumed else []
+                tail = own_typed if loco_slot_filled_by_selection else own_typed[1:]
+                candidates |= _sentence_tail_completions(tail, leading_direction=False)
             kind = _positional_completion_kind(node, positionals_consumed)
             if kind is not None:
                 # Matched against in_progress_value (the whole value typed
@@ -678,6 +745,90 @@ def _parse_duration(token: str) -> float:
     return float(token)
 
 
+def _sentence_tail_completions(tail_tokens: list[str], *, leading_direction: bool) -> set[str]:
+    """Which words could legally come next in a `speed`/`move` sentence
+    tail (everything typed after the loco), given `tail_tokens` already
+    typed there - either `_SENTENCE_KEYWORDS` members still available, or
+    an empty set when the next word must be a number instead (a
+    percentage or a duration value), which isn't completable, or when the
+    grammar is already exhausted (nothing more can legally follow).
+
+    Walks the same grammar `_parse_speed_sentence`/`_parse_move_sentence`
+    parse, one token at a time, rather than re-deriving it separately - so
+    completion can never offer something the parser would then reject.
+    `leading_direction=True` is `move`'s shape (`[forward|reverse] [at]
+    <pct> [for D] [up D] [down D]` - direction, if any, comes first, before
+    the pct); `leading_direction=False` is `speed`'s (`[at] <pct> [for D]
+    [up D] [down D] [forward|reverse]` - direction, if any, comes last,
+    after every duration keyword+value pair, and terminates the sentence:
+    nothing can follow it). Each of "for"/"up"/"down"/"forward"/"reverse"
+    is usable at most once; "at" only before the pct and only if not
+    already given.
+    """
+    remaining_durations = {"for", "up", "down"}
+    direction_available = True
+    direction_given = False
+    i = 0
+    pct_given = False
+    at_given = False
+    if leading_direction and i < len(tail_tokens) and tail_tokens[i] in ("forward", "reverse"):
+        direction_available = False
+        direction_given = True
+        i += 1
+    if i < len(tail_tokens) and tail_tokens[i] == "at":
+        at_given = True
+        i += 1
+    if i < len(tail_tokens):
+        # Whatever sits here is the pct value itself (or still being
+        # typed) - not a keyword position, consume and move past it.
+        pct_given = True
+        i += 1
+    mid_duration_value = False
+    while i < len(tail_tokens):
+        token = tail_tokens[i]
+        if token in remaining_durations:
+            remaining_durations.discard(token)
+            # This keyword's own duration value is the next token - if it
+            # isn't there yet (this keyword is the LAST token typed so
+            # far), the next word to complete is that value, not another
+            # keyword.
+            mid_duration_value = i + 1 >= len(tail_tokens)
+            i += 2
+        elif token in ("forward", "reverse"):
+            direction_available = False
+            direction_given = True
+            mid_duration_value = False
+            i += 1
+        else:
+            mid_duration_value = False
+            i += 1
+    if not pct_given:
+        # Next word must be the pct itself (a number) unless "at" is still
+        # available as an optional filler before it, or (move only) a
+        # direction keyword hasn't been used yet - nothing else is legal
+        # here, and none of those three are ever wrong to offer together.
+        candidates = set()
+        if not at_given:
+            candidates.add("at")
+        if leading_direction and direction_available:
+            candidates.add("forward")
+            candidates.add("reverse")
+        return candidates
+    if mid_duration_value:
+        # Sitting right after a bare "for"/"up"/"down" with no value yet -
+        # a duration is expected next, not another keyword.
+        return set()
+    if not leading_direction and direction_given:
+        # speed's trailing direction keyword ends the sentence - nothing
+        # legally follows it.
+        return set()
+    candidates = set(remaining_durations)
+    if not leading_direction and direction_available:
+        candidates.add("forward")
+        candidates.add("reverse")
+    return candidates
+
+
 def _parse_speed_sentence(tokens: list[str]) -> argparse.Namespace | None:
     """Parse the shell-only `<loco> [at] <pct> [for D] [up D] [down D] [forward|reverse]`
     tail (loco and percentage already stripped of any leading `speed`/`move`
@@ -694,10 +845,20 @@ def _parse_speed_sentence(tokens: list[str]) -> argparse.Namespace | None:
     unrecognized trailing keyword, or a malformed duration) - the caller
     then falls back to the existing argparse-based dispatch, which will
     produce its own, more precise error for a genuinely bad line.
+
+    A `loco` that is itself one of `_SENTENCE_KEYWORDS` (e.g. tokens
+    starting `["at", "40", ...]`, the shape left behind when a selected
+    loco's token is omitted - see _parse_sentence_with_selection) is
+    rejected rather than accepted as a literal loco name: no real roster
+    name collides with a keyword, and accepting it here would make the
+    omitted-loco case indistinguishable from a nonsense explicit one,
+    since a plain syntax check alone can't tell them apart.
     """
     if len(tokens) < 2:
         return None
     loco, *rest = tokens
+    if loco in _SENTENCE_KEYWORDS:
+        return None
     if rest and rest[0] == "at":
         rest = rest[1:]
     if not rest:
@@ -766,6 +927,25 @@ def _parse_move_sentence(tokens: list[str]) -> argparse.Namespace | None:
             return None
         parsed.direction = direction
     return parsed
+
+
+def _parse_sentence_with_selection(
+    parse_fn, tokens: list[str], selected: str | None
+) -> argparse.Namespace | None:
+    """Try `parse_fn(tokens)` (loco given explicitly) first; if that fails
+    and a loco is `select`ed, retry as `parse_fn([selected, *tokens])` -
+    the sentence forms' loco positional (issue #27) predates `select`
+    (issue #74) and always expects to see a loco token, so the only way to
+    let it be omitted when one is selected is to supply it ourselves and
+    let the retry either succeed or fail on its own terms. Never guesses
+    which reading is right when both could apply; explicit-loco is always
+    tried first so e.g. `move 3 at 40` with a *different* loco selected
+    still moves loco 3, not the selection.
+    """
+    parsed = parse_fn(tokens)
+    if parsed is not None or selected is None:
+        return parsed
+    return parse_fn([selected, *tokens])
 
 
 async def _dispatch_speed_sentence(ns: argparse.Namespace, client: JmriWsClient) -> None:
@@ -973,9 +1153,16 @@ async def run_shell() -> None:
             # --rampup D --rampdown D" for typing at a live prompt (issue
             # #27). Only engaged when a sentence keyword is actually
             # present, so a plain "speed 3 40" is completely unaffected and
-            # still goes through the ordinary argparse shortcut below.
+            # still goes through the ordinary argparse shortcut below. A
+            # selected loco (issue #74) can stand in for the leading loco
+            # token here too, same as it can for the plain "speed <pct>"
+            # form below via _inject_selected_loco - see
+            # _parse_sentence_with_selection.
+            selected_name = selected["name"] if selected else None
             if argv and argv[0] == "speed" and any(t in _SENTENCE_KEYWORDS for t in argv[1:]):
-                sentence_args = _parse_speed_sentence(argv[1:])
+                sentence_args = _parse_sentence_with_selection(
+                    _parse_speed_sentence, argv[1:], selected_name
+                )
                 if sentence_args is not None:
                     await _dispatch_speed_sentence(sentence_args, client)
                     continue
@@ -983,9 +1170,12 @@ async def run_shell() -> None:
             # "move <loco> [forward|reverse] [at] <pct> [for D] [up D] [down D]"
             # - the loco-first sibling of the "speed" sentence form above
             # (issue #27). "move" isn't a real argparse command, so any
-            # match attempt here is the only handling it gets.
+            # match attempt here is the only handling it gets. Same
+            # selected-loco fallback as "speed" above.
             if argv and argv[0] == "move":
-                sentence_args = _parse_move_sentence(argv[1:])
+                sentence_args = _parse_sentence_with_selection(
+                    _parse_move_sentence, argv[1:], selected_name
+                )
                 if sentence_args is not None:
                     await _dispatch_speed_sentence(sentence_args, client)
                     continue

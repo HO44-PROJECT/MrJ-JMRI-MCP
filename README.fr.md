@@ -138,8 +138,13 @@ commandes** (flèches haut/bas) persisté d'une session à l'autre
 (`~/.jmri-cli/shell_history`), la **complétion TAB** sur tout l'arbre de commandes, des
 lignes multi-commandes séparées par `;`, une commande `wait` pour enchaîner un `--hold`
 et une commande suivante, et une **syntaxe en phrase** plus naturelle pour la
-vitesse/direction (`speed Autorail at 30 for 30 up 5 down 6 forward`) en plus de la
-forme classique à base d'options. Quitter le shell laisse toujours le réseau en
+vitesse/direction (`speed Autorail at 30 for 30 up 5 down 6 forward`, ou
+`move Autorail forward at 30 for 30`) en plus de la forme classique à base d'options.
+`select <loco>` fixe une locomotive pour le reste de la session — l'invite affiche
+alors son nom, et toute commande dont l'argument locomotive est optionnel ou
+obligatoire (`stop`, `speed 40`, `function-on F0`, ...) la cible automatiquement
+jusqu'à `clear` ; nommer explicitement une locomotive sur une ligne prime toujours
+sur la sélection pour cette commande-là. Quitter le shell laisse toujours le réseau en
 sécurité : toute locomotive encore en mouvement déclenche une invite de
 ralentissement-puis-libération, et les fonctions actives (éclairages) sont coupées
 avant la fermeture de la connexion, plutôt que d'être abandonnées en l'état.

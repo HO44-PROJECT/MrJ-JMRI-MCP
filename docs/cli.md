@@ -186,6 +186,16 @@ parse error, since `move` isn't a real one-shot command with its own `-h`
 to fall back on. `speed -h`/`throttle speed -h` mentions this shell-only
 form in its own help text too.
 
+Both sentence forms honor an active `select`ion the same way every other
+`throttle` command does (see "Selecting a locomotive" below): with a loco
+selected, its own loco word can be omitted entirely — `move at 30 for 30`
+targets the selected loco, and a loco stated explicitly on the line still
+overrides the selection for that one command. Both forms also TAB-complete
+their own keywords (`at`/`for`/`up`/`down`/`forward`/`reverse`) at every
+point in the sentence where one is still legal to type, the same way
+subcommand flags complete elsewhere — durations and the percentage itself
+are free-form numbers and aren't completable.
+
 **Selecting a locomotive**: `select <loco>` (name, name fragment, or DCC
 address) picks a locomotive for the rest of the session, so you don't have
 to repeat it on every command; `clear` deselects. TAB-completes roster names
@@ -214,10 +224,11 @@ locomotive when you omit it — this **replaces** that command's normal
 as a selection is active, it doesn't add to it. Commands whose loco/name is
 normally **mandatory** (`throttle speed`, `roster functions`) also become
 effectively optional: `speed 40` with Autorail selected means
-`speed Autorail 40`. A loco named explicitly on the line always overrides
-the selection for that one command — `speed Boite 40` acts on Boite à Sel
-regardless of what's currently selected, and the selection itself is
-unchanged afterward.
+`speed Autorail 40`. This includes both sentence forms above — `move at 30
+for 30` with Autorail selected means `move Autorail at 30 for 30`. A loco
+named explicitly on the line always overrides the selection for that one
+command — `speed Boite 40` acts on Boite à Sel regardless of what's
+currently selected, and the selection itself is unchanged afterward.
 
 TAB-completion knows about the selection too: with a loco selected,
 `function-on <TAB>` skips straight to that loco's own function numbers and

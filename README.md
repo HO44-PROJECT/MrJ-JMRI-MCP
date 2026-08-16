@@ -132,8 +132,13 @@ adds real command-line ergonomics on top: up/down arrow **command history** pers
 across sessions (`~/.jmri-cli/shell_history`), **TAB completion** across the entire
 command tree, `;`-separated multi-command lines, a `wait` command to sequence a
 `--hold` and a following command, and a friendlier natural-language-ish **sentence
-syntax** for speed/direction (`speed Autorail at 30 for 30 up 5 down 6 forward`)
-alongside the regular flag-based form. Exiting always leaves the layout safe: any
+syntax** for speed/direction (`speed Autorail at 30 for 30 up 5 down 6 forward`,
+or `move Autorail forward at 30 for 30`) alongside the regular flag-based form.
+`select <loco>` picks a locomotive for the rest of the session — the prompt
+switches to its name, and every command with an otherwise-optional or -mandatory
+loco argument (`stop`, `speed 40`, `function-on F0`, ...) targets it automatically
+until `clear`; a loco named explicitly on a line still overrides the selection for
+that one command. Exiting always leaves the layout safe: any
 locomotive still in motion gets a ramp-down-and-release prompt, and active functions
 (lights) are turned off before the connection closes, rather than being abandoned.
 

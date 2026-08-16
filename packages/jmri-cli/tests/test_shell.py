@@ -340,6 +340,34 @@ async def test_shell_move_sentence_malformed_prints_error_not_argparse_traceback
     assert err != ""
 
 
+async def test_shell_move_sentence_omits_loco_when_selected(fake_jmri, roster_fixture, capsys, monkeypatch):
+    """With a loco `select`ed, "move"'s own loco token can be omitted just
+    like the plain "speed <pct>" form already allows via
+    _inject_selected_loco - see _parse_sentence_with_selection."""
+    _no_prompt_needed(monkeypatch)
+    _stub_roster(monkeypatch, roster_fixture)
+    _scripted_lines(monkeypatch, ["select Autorail", "move at 40 for 0.05s"])
+
+    await shell.run_shell()
+    out, _ = capsys.readouterr()
+    assert "address=4 speed=40%" in out
+
+
+async def test_shell_move_sentence_explicit_loco_still_wins_over_selection(
+    fake_jmri, roster_fixture, capsys, monkeypatch
+):
+    """A loco named explicitly on a "move" line overrides the active
+    selection, mirroring the same guarantee for "throttle speed"."""
+    _no_prompt_needed(monkeypatch)
+    _stub_roster(monkeypatch, roster_fixture)
+    _scripted_lines(monkeypatch, ["select Autorail", "move 3 at 40 for 0.05s"])
+
+    await shell.run_shell()
+    out, _ = capsys.readouterr()
+    assert "address=3 speed=40%" in out
+    assert "address=4 speed" not in out
+
+
 def _stub_roster(monkeypatch, roster_fixture):
     """Stub jmri_client.get_roster() directly rather than via the
     mock_roster fixture's respx route: mock_roster's route is keyed to the
@@ -883,6 +911,77 @@ def test_completion_offers_roster_name_on_function_on_shortcut(monkeypatch, mock
     assert any(r.strip() == "Autorail" for r in results)
 
 
+def test_completion_offers_roster_name_on_move(monkeypatch, mock_roster):
+    """"move" is a shell-only sentence form (issue #27), like "select"
+    above never a real argparse leaf, so its own loco argument needs the
+    same hand-added special case in _make_completer."""
+    results = _completions(monkeypatch, "move A", "A")
+    assert any(r.strip() == "Autorail" for r in results)
+
+
+def test_completion_move_with_selected_loco_does_not_offer_roster_names(monkeypatch, mock_roster):
+    """With a loco already `select`ed, "move"'s own loco slot is implicitly
+    filled (see _parse_sentence_with_selection) - the word being typed
+    right after "move" is the start of the sentence tail (a keyword or
+    percentage), not a loco name, so no roster names should be offered.
+    "A" only prefix-matches the sentence keyword "at" here (not "forward"/
+    "reverse") - must not include "Autorail" or any top-level command name,
+    an earlier version of this fix fell through to offering the entire
+    top-level command list (throttle, power, cache, ...) instead, which
+    live-reported as "completion doesn't work for move at all" since none
+    of those are useful mid-sentence."""
+    results = _completions(monkeypatch, "move A", "A", selected="Autorail")
+    assert {r.strip() for r in results} == {"at"}
+
+
+def test_completion_move_with_selected_loco_and_no_text_yet_offers_nothing(monkeypatch, mock_roster):
+    """Same as above but for a bare `move <TAB>` (nothing typed yet) with a
+    loco selected - now that move/speed offer sentence-keyword completion
+    (issue #27 follow-up), the legal next words are the tail's leading
+    keywords ("at"/"forward"/"reverse"), not nothing and not roster names."""
+    results = _completions(monkeypatch, "move ", "", selected="Autorail")
+    assert {r.strip() for r in results} == {"at", "forward", "reverse"}
+
+
+def test_completion_move_after_explicit_loco_does_not_dump_top_level(monkeypatch, mock_roster):
+    """The tree-walk never advances `node` past `parser` for "move" (it has
+    no real argparse leaf at all - see the branch's own docstring), so
+    EVERY word of a "move" line, not just its first, must be caught by
+    move's own special case. A version of this fix that only checked
+    typed_tokens == ["move"] let the second word onward (here, right after
+    an explicitly-typed loco name) fall through to the generic top-level
+    branch and dump every command name - exactly the live-reported bug
+    ("TAB after `move Autorail ` lists --help, acquire, block, cache, ...").
+    Now that move offers its own sentence-keyword completion, this position
+    legally offers "at"/"forward"/"reverse" - the regression guard is that
+    none of the top-level command names leak in alongside them."""
+    results = _completions(monkeypatch, "move Autorail ", "")
+    stripped = {r.strip() for r in results}
+    assert stripped == {"at", "forward", "reverse"}
+    assert "throttle" not in stripped
+    assert "power" not in stripped
+    assert "cache" not in stripped
+
+
+def test_completion_move_mid_sentence_tail_does_not_dump_top_level(monkeypatch, mock_roster):
+    """Same regression as above, further into the sentence tail (right after
+    a bare "for" keyword with no duration value yet) - not just right after
+    the loco. This position expects a numeric duration value next, which
+    isn't completable, so the correct result is genuinely empty - not the
+    top-level command dump."""
+    results = _completions(monkeypatch, "move 3 at 40 for ", "")
+    assert results == []
+
+
+def test_completion_move_second_word_does_not_offer_roster_names(monkeypatch, mock_roster):
+    """Only "move"'s own first argument gets roster-name completion - past
+    that point the tail is percentages/keywords/durations, matching
+    "speed <loco> at ..."'s sentence tail, which has no keyword
+    completion either."""
+    results = _completions(monkeypatch, "move 3 at A", "A")
+    assert not any(r.strip() == "Autorail" for r in results)
+
+
 def test_completion_offers_light_name(monkeypatch, mock_lights):
     results = _completions(monkeypatch, "light on ", "")
     assert len(results) > 0
@@ -1040,6 +1139,15 @@ def test_completion_lowercase_prefix_preserves_candidate_casing(monkeypatch, moc
 def test_completion_no_extra_candidates_for_untagged_positional(monkeypatch):
     """A positional with no .completion_kind (e.g. throttle speed's
     percentage) must not gain extra candidates from some other kind - only
-    that leaf's own flags are offered, same as before this feature."""
+    that leaf's own flags, plus the speed sentence form's own "at" keyword
+    (issue #27's sentence syntax, valid at this exact position - see
+    _sentence_tail_completions), are offered."""
     results = _completions(monkeypatch, "throttle speed 3 ", "")
-    assert {r.strip() for r in results} == {"--rampup", "--rampdown", "--hold", "--help", "-h"}
+    assert {r.strip() for r in results} == {
+        "--rampup",
+        "--rampdown",
+        "--hold",
+        "--help",
+        "-h",
+        "at",
+    }

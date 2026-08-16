@@ -7,6 +7,38 @@ and this project follows [Semantic Versioning](https://semver.org/). All
 three packages (`jmri-core`, `jmri-cli`, `jmri-mcp`) are versioned and
 released together, in lockstep, from this one repo.
 
+## [1.3.0] - 2026-08-16
+
+### Added
+
+- `jmri-cli` per-locomotive shell mode: `select <loco>` (name, name
+  fragment, or DCC address) targets a locomotive for the rest of the
+  session — the prompt switches to its name and every command with an
+  otherwise-mandatory loco argument (`stop`, `speed 40`,
+  `function-on F0`, ...) uses it automatically until `clear`; a loco named
+  explicitly on a line still overrides the selection for that one command.
+- `jmri-cli version` / `jmri-cli about` commands.
+- TAB completion of function numbers and roster-labeled function names for
+  `throttle on`/`throttle off`, scoped per locomotive.
+- Shell sentence-keyword TAB completion, and a `move` alias interoperating
+  with locomotive selection.
+
+### Fixed
+
+- `move` and `select` interaction: a `move` command targeting the selected
+  locomotive no longer conflicts with an explicitly-named loco on the same
+  line.
+- Various `jmri-cli` shell TAB-completion bugs surfaced by the new
+  per-locomotive selection mode.
+
+### Documentation
+
+- `docs/cli.md` restructured around everyday use: a quickstart and a real
+  dialogue transcript replace the old design-pattern/error-message
+  opening, a full table of contents was added, and developer-only
+  convention material (i18n, constants, error handling) moved to
+  `docs/architecture.md`.
+
 ## [1.2.0] - 2026-08-01
 
 ### Added

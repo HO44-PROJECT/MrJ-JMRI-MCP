@@ -448,7 +448,7 @@ scripting or support requests:
 
 ```bash
 $ jmri-cli version
-1.2.0
+1.3.0
 ```
 
 `about` prints the same info shown in the interactive shell's welcome
@@ -456,10 +456,10 @@ banner (name, version, repo URL) as a one-shot command:
 
 ```bash
 $ jmri-cli about
-jmri-cli v1.2.0 (https://github.com/HO44-PROJECT/MrJ-JMRI-MCP)
+jmri-cli v1.3.0 (https://github.com/HO44-PROJECT/MrJ-JMRI-MCP)
 ```
 
-A `+dev` suffix (e.g. `1.2.0+dev`) means this is an editable dev install
+A `+dev` suffix (e.g. `1.3.0+dev`) means this is an editable dev install
 (`pip install -e`/`uv sync`) rather than a real release — the version
 number alone is the last release it was installed from, not a guarantee
 the code matches it (a dev checkout can have local, uncommitted changes).

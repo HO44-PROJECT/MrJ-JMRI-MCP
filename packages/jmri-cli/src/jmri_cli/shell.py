@@ -96,7 +96,9 @@ fast, non-raising callable). A positional with no `.completion_kind`
 (e.g. a percentage) simply contributes nothing. One kind,
 "signal_aspect" (`signal set`'s aspect positional), is context-dependent
 instead - see completion.py's `_names_for_signal_aspect` and the
-special-case branch below.
+special-case branch below. "function" (`throttle on`/`off`'s function
+positional) is a second context-dependent kind, resolved the same way -
+see completion.py's `_names_for_function`.
 """
 
 import argparse
@@ -228,9 +230,10 @@ def _positional_completion_kind(node, consumed_count: int) -> str | None:
     """The `.completion_kind` tag (see parser.py) of the positional Action
     at slot `consumed_count` under leaf `node`, or None if that slot has
     no positionals left / isn't tagged (e.g. a percentage). `signal set`'s
-    second positional, the aspect, is tagged "signal_aspect" - a
-    context-dependent kind resolved specially in `_make_completer` below,
-    not via `completion._names_for` like every other kind.
+    second positional, the aspect, is tagged "signal_aspect", and `throttle
+    on`/`off`'s second positional, the function, is tagged "function" -
+    both context-dependent kinds resolved specially in `_make_completer`
+    below, not via `completion._names_for` like every other kind.
     """
     positionals = _positionals(node)
     if consumed_count >= len(positionals):
@@ -359,16 +362,20 @@ def _make_completer(parser):
                 # make a multi-word name uncompletable past its first word
                 # ("A" alone doesn't prefix-match "Layout Turnout A").
                 value_lower = in_progress_value.lower()
-                if kind == "signal_aspect":
+                if kind in ("signal_aspect", "function"):
                     # Unlike every other kind (a flat, context-free list),
-                    # valid aspects depend on which mast was already typed
-                    # as this leaf's OWN positional 0 - not looked up by
-                    # _names_for, which has no notion of "the value typed
-                    # for a different positional on this same line".
-                    mast_name = (
+                    # valid aspects/functions depend on which mast/loco was
+                    # already typed as this leaf's OWN positional 0 - not
+                    # looked up by _names_for, which has no notion of "the
+                    # value typed for a different positional on this same
+                    # line".
+                    prior_value = (
                         typed_tokens[-positionals_consumed] if positionals_consumed >= 1 else ""
                     )
-                    names = completion._names_for_signal_aspect(mast_name)
+                    if kind == "signal_aspect":
+                        names = completion._names_for_signal_aspect(prior_value)
+                    else:
+                        names = completion._names_for_function(prior_value)
                 else:
                     names = completion._names_for(kind)
                 entity_matches = sorted(

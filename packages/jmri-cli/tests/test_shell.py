@@ -729,6 +729,33 @@ def test_completion_offers_signal_name_but_not_on_aspect_slot(monkeypatch, mock_
     assert {r.strip() for r in aspect_results} == {"-h", "--help"}
 
 
+def test_completion_offers_function_numbers_and_labels_on_throttle_on(
+    monkeypatch, mock_roster
+):
+    """`throttle on <loco> <function>` must complete the function slot from
+    that loco's own roster-labeled functions (issue #73) - same
+    context-dependent pattern as `signal set`'s aspect slot above, keyed on
+    the loco just typed rather than a flat list."""
+    results = _completions(monkeypatch, "throttle on Autorail Lumi", "Lumi")
+    assert any("Lumières avant" in r for r in results)
+
+
+def test_completion_offers_bare_function_range_on_throttle_off(monkeypatch, mock_roster):
+    results = _completions(monkeypatch, "throttle off Autorail F", "F")
+    assert any(r.strip() == "F0" for r in results)
+    assert any(r.strip() == "F28" for r in results)
+
+
+def test_completion_offers_function_range_for_unlabeled_loco_on_throttle_on(
+    monkeypatch, mock_roster
+):
+    """"Boite à Sel" (roster fixture entry with no labeled functions) must
+    still offer the bare F0-F28 range rather than nothing - throttle on/off
+    accept a plain number regardless of labels."""
+    results = _completions(monkeypatch, "throttle on 'Boite à Sel' F1", "F1")
+    assert {r.strip() for r in results} == {"F1", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17", "F18", "F19"}
+
+
 def test_completion_repeated_tab_after_quoted_common_prefix_does_not_stack_quotes(
     monkeypatch, mock_turnouts
 ):

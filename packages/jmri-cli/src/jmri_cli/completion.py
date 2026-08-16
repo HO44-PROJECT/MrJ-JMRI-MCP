@@ -31,6 +31,15 @@ get_signal_aspects). `_names_for_signal_aspect(mast_name)` is a second,
 parallel entry point for this one case, cached per mast name under
 `<cache-dir>/signal_aspect/<mast_name>.json` rather than the single
 `<kind>.json` file the flat kinds use.
+
+`throttle on`/`off`'s function positional is a third, similar case:
+candidates depend on which loco was already typed as the previous
+positional - the plain `F0`-`F28` range (always valid, not roster-
+dependent) plus that loco's own roster-labeled function names (from
+get_roster_function_labels, same lookup `throttle function`/`roster
+functions` already use). `_names_for_function(loco_name)` mirrors
+`_names_for_signal_aspect`'s per-key caching, under
+`<cache-dir>/function/<loco_name>.json`.
 """
 
 import asyncio
@@ -41,6 +50,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from jmri_core import jmri_client
+from jmri_core.constants.cli import MAX_FUNCTION_NUMBER, MIN_FUNCTION_NUMBER
 from jmri_core.constants.client_tuning import (
     COMPLETION_CACHE_TTL_SECONDS,
     COMPLETION_TIMEOUT_SECONDS,
@@ -173,6 +183,71 @@ def _names_for_signal_aspect(mast_name: str) -> list[str]:
     async def _with_timeout():
         return await asyncio.wait_for(
             _fetch_signal_aspects(mast_name), timeout=COMPLETION_TIMEOUT_SECONDS
+        )
+
+    try:
+        names = asyncio.run(_with_timeout())
+    except Exception:
+        return read_cache() or []
+
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps({"names": names}))
+    return names
+
+
+async def _fetch_function_names(loco_name: str) -> list[str]:
+    """Resolve `loco_name` (roster name, userName fragment, or DCC address
+    - same tolerant matching `throttle on`/`off` themselves use) to a real
+    roster entry, then combine the always-valid `F0`-`F28` range with that
+    loco's roster-labeled function names (already used by `throttle
+    function`/`roster functions`). An unresolvable or unlabeled loco still
+    yields the bare F-number range rather than nothing - `throttle on`/`off`
+    accept a plain number regardless of labels."""
+    numbers = [f"F{n}" for n in range(MIN_FUNCTION_NUMBER, MAX_FUNCTION_NUMBER + 1)]
+    try:
+        roster = await jmri_client.get_roster()
+        entry = jmri_client.resolve_roster_entry(loco_name, roster)
+        labels = await jmri_client.get_roster_function_labels(entry["name"])
+    except jmri_client.JmriError:
+        return numbers
+    return numbers + list(labels.values())
+
+
+def _function_cache_path(loco_name: str) -> Path:
+    # Same rationale as _signal_aspect_cache_path: loco_name is user-typed
+    # (a userName fragment, roster name, or address) and may contain
+    # filesystem-unsafe characters - hashed instead of used verbatim.
+    digest = hashlib.sha256(loco_name.casefold().encode()).hexdigest()[:16]
+    return CACHE_DIR / "function" / f"{digest}.json"
+
+
+def _names_for_function(loco_name: str) -> list[str]:
+    """Like `_names_for`, but for `throttle on`/`off`'s function positional,
+    whose candidates depend on which loco was already typed (see module
+    docstring). Cached per loco name rather than one shared file."""
+    if not loco_name:
+        return []
+    cache_path = _function_cache_path(loco_name)
+
+    def read_cache() -> list[str] | None:
+        try:
+            payload = json.loads(cache_path.read_text())
+            return list(payload["names"])
+        except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError):
+            return None
+
+    try:
+        age = time.time() - cache_path.stat().st_mtime
+    except FileNotFoundError:
+        age = None
+    if age is not None and age < COMPLETION_CACHE_TTL_SECONDS:
+        cached = read_cache()
+        if cached is not None:
+            return cached
+
+    async def _with_timeout():
+        return await asyncio.wait_for(
+            _fetch_function_names(loco_name), timeout=COMPLETION_TIMEOUT_SECONDS
         )
 
     try:

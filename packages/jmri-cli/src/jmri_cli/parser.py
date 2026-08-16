@@ -656,7 +656,7 @@ def build_parser() -> argparse.ArgumentParser:
     ).completion_kind = "roster"
     on_fn.add_argument(
         "function", nargs="?", default=None, help=i18n.t("help.arg.function_ref_or_every")
-    )
+    ).completion_kind = "function"
     on_fn.add_argument(
         "--lights-only", action="store_true", help=i18n.t("help.throttle.lights_only")
     )
@@ -676,7 +676,7 @@ def build_parser() -> argparse.ArgumentParser:
     ).completion_kind = "roster"
     off_fn.add_argument(
         "function", nargs="?", default=None, help=i18n.t("help.arg.function_ref_or_every")
-    )
+    ).completion_kind = "function"
     off_fn.add_argument(
         "--lights-only", action="store_true", help=i18n.t("help.throttle.lights_only")
     )

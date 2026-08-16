@@ -91,3 +91,56 @@ def test_names_for_reads_freshly_written_cache_directly(monkeypatch, tmp_path):
     completion._write_cache("system", ["DCC++ Ohara"])
 
     assert completion._names_for("system") == ["DCC++ Ohara"]
+
+
+def test_names_for_function_combines_range_and_roster_labels(monkeypatch, tmp_path, mock_roster):
+    _use_tmp_cache_dir(monkeypatch, tmp_path)
+
+    names = completion._names_for_function("Autorail")
+
+    # roster_response.json fixture: Autorail has F0/F1/F2 labeled.
+    assert "F0" in names and "F28" in names
+    assert {"Lumières avant", "Lumières cabine", "Lumières arrière"} <= set(names)
+
+
+def test_names_for_function_falls_back_to_bare_range_for_unlabeled_loco(
+    monkeypatch, tmp_path, mock_roster
+):
+    _use_tmp_cache_dir(monkeypatch, tmp_path)
+
+    names = completion._names_for_function("Boite à Sel")
+
+    assert names == [f"F{n}" for n in range(29)]
+
+
+def test_names_for_function_falls_back_to_bare_range_for_unresolvable_loco(
+    monkeypatch, tmp_path, mock_roster
+):
+    _use_tmp_cache_dir(monkeypatch, tmp_path)
+
+    names = completion._names_for_function("NoSuchLoco")
+
+    assert names == [f"F{n}" for n in range(29)]
+
+
+def test_names_for_function_returns_empty_for_blank_loco(monkeypatch, tmp_path):
+    _use_tmp_cache_dir(monkeypatch, tmp_path)
+
+    assert completion._names_for_function("") == []
+
+
+def test_names_for_function_caches_per_loco(monkeypatch, tmp_path, mock_roster):
+    _use_tmp_cache_dir(monkeypatch, tmp_path)
+
+    first = completion._names_for_function("Autorail")
+
+    monkeypatch.setattr(
+        completion.jmri_client, "get_roster", _boom_async, raising=True
+    )
+    second = completion._names_for_function("Autorail")
+
+    assert second == first
+
+
+async def _boom_async():
+    raise AssertionError("should not have refetched from JMRI")

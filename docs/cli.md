@@ -77,6 +77,14 @@ depend on which mast was already typed earlier on the same line — Tab looks
 up that specific mast's own valid aspects (same data as `signal aspects
 <name>`, cached per mast name) rather than one shared list for every mast.
 
+`throttle on <loco> <TAB>` / `throttle off <loco> <TAB>` work the same way:
+once a locomotive is typed, Tab offers both the plain `F0`-`F28` range and
+that locomotive's own roster-labeled function names (same data as `roster
+functions <name>`/`throttle function <name>`), cached per locomotive rather
+than one shared list. A locomotive with no labeled functions, or one Tab
+can't resolve yet, still gets the bare `F0`-`F28` range — `throttle on`/`off`
+always accept a plain number regardless of labels.
+
 ## Design pattern: bare group = smart default, verb elevation
 
 Two rules apply consistently across every command group below:

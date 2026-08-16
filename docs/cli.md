@@ -1,106 +1,87 @@
 # CLI reference
 
-`jmri-cli` talks to JMRI directly — no MCP/JSON-RPC involved. It's a
-convenience tool for exercising the same JMRI logic the MCP tools use, without
-needing an MCP client (Claude, Kira, ...) in the loop. Useful for quick manual
-checks against a real layout, or for debugging. `power`/`roster`/`status`/
-`light`/`turnout`/`sensor`/`block`/`signal`/`cache`/`throttle find`/`findr`/
-`findg`/`sniff` use `jmri_client/` (one-shot HTTP) or touch no JMRI connection
-at all, and work the same whether typed one-shot from a plain terminal or at
-the shell prompt.
+`jmri-cli` is a fast, friendly command line for your JMRI layout — talk to
+JMRI directly, no MCP client, no AI assistant needed. It's the same tool this
+project's authors use every day to drive locomotives, flip turnouts, and poke
+at the layout from a terminal.
 
-Every other `throttle` subcommand (`acquire`/`release`/`speed`/`stop`/
-`estop`/`forward`/`reverse`/`on`/`off`/`engine-start`/`engine-stop`), plus
-`session-start`/`session-end`, **requires the interactive shell** — see
-"Interactive shell" below for why. Running one of these as a plain one-shot
-command is refused outright, before any JMRI contact:
-
-```bash
-$ jmri-cli throttle on 4
-Error: `throttle on 4` needs a persistent connection to leave the locomotive in the state it just set — run `jmri-cli` with no arguments to open the interactive shell, then run `throttle on 4` there.
-```
-
-This isn't just "won't persist" — JMRI releases a throttle the instant its
-WebSocket connection closes, and releasing while a function like lights is
-still active leaves the decoder in an unpredictable state, observed live as
-a flipped direction on the physical locomotive (issue #59). A one-shot
-connection always closes right after the command returns, so these commands
-used to silently undo themselves; they're refused now instead of running
-and then breaking their own result.
-
-See [install.md](install.md) if `jmri-cli` isn't found on your PATH.
-
-Every command needs to know where JMRI is — set `JMRI_URL`, or rely on the
-default `http://localhost:12080`:
+Set where JMRI is (or rely on the default `http://localhost:12080`), then
+launch the shell with no arguments:
 
 ```bash
 export JMRI_URL=http://localhost:12080
+jmri-cli
 ```
 
-Run `jmri-cli` with **no arguments at all** to launch the interactive shell
-(see below) — a single long-lived connection for indefinite locomotive
-control, and the only way to run any throttle/session command above.
-`jmri-cli -h`/`--help` instead prints the welcome banner and full
-command list and exits immediately, same as always; it does **not** launch
-the shell. Every leaf subcommand's own `-h` shows a copy-pasteable example in
-its epilog — there's no separate `examples` command, the examples live where
-you're already looking.
+```
+$ jmri-cli
+jmri-cli interactive shell. Type `exit`, `quit`, or Ctrl-D to leave.
+jmri-cli> select Autorail
+Selected Autorail (address=4) — omit the loco on throttle/roster commands to target it, `clear` to deselect.
+Autorail> speed 40 for 10s up 5s
+address=4 speed=40% direction=forward (holding 10s, then auto-stop)
+Autorail> function-on F0
+address=4 F0=on
+Autorail> stop
+address=4 stopped
+```
 
-## Shell tab-completion (inside the interactive shell)
+That's the everyday shape of it: `select` a locomotive once, then talk about
+it in plain, short commands — no need to repeat its name or address every
+time. A few things that make the shell genuinely pleasant to live in:
 
-Inside the interactive shell (bare `jmri-cli`, see below), pressing Tab
-completes not just command/flag names but also real system, locomotive,
-light, turnout, sensor, signal, and block names pulled from JMRI — e.g.
-`power on z<TAB>` at the `jmri-cli>` prompt completes to `power on 'DCC++
-Zou'` if that's a matching system name JMRI currently knows about. For
-lights/turnouts/sensors/signals/blocks, Tab offers the human-friendly label
-you set in JMRI (e.g. "Parc", "Depot Lighting") rather than JMRI's internal
-system name ("IL1") whenever one is set — the same name `light`/`turnout`/
-`sensor`/etc. commands already accept and resolve by fragment. Matching
-is case-insensitive (`z<TAB>` matches `DCC++ Zou` even though the real name
-is capitalized), and a name containing spaces is completed already
-shell-quoted so it stays one argument. No setup needed — this works out of
-the box in the shell prompt.
+- **Plain-English sentences** for speed and direction — `speed Autorail at
+  30 for 30 up 5 down 6 forward` reads like an instruction, not a flag list.
+- **Batching**: chain several commands on one line with `;` —
+  `throttle on 4; throttle speed 4 40` runs both in order.
+- **TAB-completes everything** — commands, flags, and real locomotive/light/
+  turnout/sensor/signal/block names pulled live from JMRI.
+- **Command history** across sessions (up/down arrow), just like a regular
+  shell.
+- **Always leaves the layout safe on exit** — moving locomotives get a
+  ramp-down prompt, lights are turned off before the connection closes.
 
-Suggestions are backed by a short-lived local cache (see
-`~/.jmri-cli/completion_cache/` in the `cache` section below) rather than a
-live JMRI call on every keystroke — a name added to JMRI seconds ago may
-not appear until the cache expires (60s) or `jmri-cli cache clean
---completions` is run; this never affects the actual command, only what
-Tab suggests. This is specific to the interactive shell's own `readline`-based
-completion — one-shot commands typed directly at your OS shell (bash/zsh)
-are not completed by `jmri-cli` itself.
+Every command also works one-shot from a plain terminal for scripting and
+quick checks (`jmri-cli power status`, `jmri-cli roster find Autorail`, ...).
+A handful of commands that need to hold state between calls (moving/lighting
+a locomotive) only make sense inside the shell — see
+[Why some commands require the shell](#why-some-commands-require-the-shell)
+below.
 
-`signal set <name> <TAB>` is a special case: unlike every other completion
-kind above (a flat, context-free list), the aspect positional's candidates
-depend on which mast was already typed earlier on the same line — Tab looks
-up that specific mast's own valid aspects (same data as `signal aspects
-<name>`, cached per mast name) rather than one shared list for every mast.
+See [install.md](install.md) if `jmri-cli` isn't found on your PATH.
+`jmri-cli -h`/`--help` prints the welcome banner and full command list and
+exits immediately (it does **not** launch the shell). Every leaf
+subcommand's own `-h` shows a copy-pasteable example in its epilog — there's
+no separate `examples` command, the examples live where you're already
+looking.
 
-`throttle on <loco> <TAB>` / `throttle off <loco> <TAB>` work the same way:
-once a locomotive is typed, Tab offers both the plain `F0`-`F28` range and
-that locomotive's own roster-labeled function names (same data as `roster
-functions <name>`/`throttle function <name>`), cached per locomotive rather
-than one shared list. A locomotive with no labeled functions, or one Tab
-can't resolve yet, still gets the bare `F0`-`F28` range — `throttle on`/`off`
-always accept a plain number regardless of labels.
+## Table of contents
 
-## Design pattern: bare group = smart default, verb elevation
-
-Two rules apply consistently across every command group below:
-
-- **A group whose members share an obvious "just show me the state" default
-  doesn't force typing a leaf name.** Bare `jmri-cli power` behaves exactly
-  like `power status`; bare `roster` like `roster list`; bare `throttle`
-  like `throttle list`; bare `light`/`turnout`/`sensor`/`block`/`signal` like their
-  own `list`.
-- **A state value that would otherwise be a positional argument (on/off,
-  forward/reverse, close/throw) is elevated to be the subcommand name
-  itself**, and the target becomes an *optional* fuzzy argument that
-  defaults to "every member of the group" when omitted — `power on`/`power
-  off`, `throttle forward`/`throttle reverse`, `light on`/`light off`,
-  `turnout close`/`turnout throw`. `jmri-cli power on` turns every system
-  on; `jmri-cli power on zou` turns on just the one matching `"zou"`.
+- [Interactive shell](#interactive-shell-jmri-cli-with-no-arguments)
+  - [Batching with `;` and `wait`](#batching-with-and-wait)
+  - [Sentence syntax](#sentence-syntax)
+  - [Selecting a locomotive](#selecting-a-locomotive)
+  - [Exiting safely](#exiting-safely)
+  - [Command history](#command-history)
+  - [TAB completion](#tab-completion-quick-overview)
+  - [TAB completion of live JMRI names](#tab-completion-of-live-jmri-names)
+- [`cache` — local state](#jmri-cli-cache-cache-info-cache-clean)
+- [`status`](#jmri-cli-status)
+- [`version` / `about`](#jmri-cli-version-jmri-cli-about)
+- [`session-start` / `session-end`](#jmri-cli-session-start-session-end)
+- [`power`](#jmri-cli-power-power-status)
+- [`roster`](#jmri-cli-roster-roster-list)
+- [`throttle`](#jmri-cli-throttle-throttle-list) (acquire, speed, stop, forward/reverse, functions, engine-start/stop, sniff)
+- [Top-level shortcuts](#top-level-shortcuts-jmri-cli-acquire-release-speed-stop-estop-forward-reverse-engine-start-engine-stop-function-on-function-off-wait) (`speed`, `stop`, `forward`, ...)
+- [`light`](#jmri-cli-light-light-list)
+- [`turnout`](#jmri-cli-turnout-turnout-list)
+- [`sensor`](#jmri-cli-sensor-sensor-list)
+- [`block`](#jmri-cli-block-block-list)
+- [`signal`](#jmri-cli-signal-signal-list)
+- [Reference: CLI design conventions](#reference-cli-design-conventions)
+  - [Bare group = smart default, verb elevation](#bare-group-smart-default-verb-elevation)
+  - [Why some commands require the shell](#why-some-commands-require-the-shell)
+- [Exit codes](#exit-codes)
 
 ## Interactive shell (`jmri-cli` with no arguments)
 
@@ -125,7 +106,9 @@ between commands, because the connection stays open until you exit — this is
 the only way `jmri-cli` can leave a locomotive moving, lit, or acquired for
 you to keep working with.
 
-**Multiple commands on one line**: separate them with `;`, e.g.
+### Batching with `;` and `wait`
+
+Separate commands with `;`, e.g.
 `throttle on 4; throttle speed 4 40` runs both in order, same as typing them
 on separate lines. `;` is purely a line-separator — nothing more: each
 segment is queued and dispatched one at a time through the exact same code
@@ -156,7 +139,9 @@ since the shell itself is the indefinite hold (see "Mandatory `--hold`"
 below for why a plain one-shot invocation can't do this, which is exactly
 why these commands require the shell in the first place).
 
-**Sentence syntax**: inside the shell only, two friendlier alternatives to
+### Sentence syntax
+
+Inside the shell only, two friendlier alternatives to
 `speed <loco> <pct> [--rampup U] [--hold H] [--rampdown D]` are also
 accepted — a pure front-end translation onto the exact same command, not a
 different algorithm:
@@ -196,7 +181,9 @@ point in the sentence where one is still legal to type, the same way
 subcommand flags complete elsewhere — durations and the percentage itself
 are free-form numbers and aren't completable.
 
-**Selecting a locomotive**: `select <loco>` (name, name fragment, or DCC
+### Selecting a locomotive
+
+`select <loco>` (name, name fragment, or DCC
 address) picks a locomotive for the rest of the session, so you don't have
 to repeat it on every command; `clear` deselects. TAB-completes roster names
 on its own argument, same as `speed`/other commands taking a loco. The
@@ -255,7 +242,9 @@ list `jmri-cli -h` shows outside the shell. `help` also works mid-line as a
 stand-in for `-h`, e.g. `throttle help` or `throttle speed help` show that
 subcommand's own help text, same as `throttle -h`/`throttle speed -h`.
 
-**Exiting always releases what the shell holds**: typing `exit`/`quit`/`bye`,
+### Exiting safely
+
+Typing `exit`/`quit`/`bye`,
 pressing Ctrl-D, or pressing Ctrl-C at the prompt all release every
 locomotive this shell's connection still holds before closing it — every
 active function is turned off first, with the same safety sequence
@@ -276,7 +265,9 @@ them moving until something else (another client, physical intervention)
 stops them, since releasing the throttle does not stop the loco. If nothing
 is moving, you're not prompted at all.
 
-**Command history**: the shell persists every line you type to
+### Command history
+
+The shell persists every line you type to
 `~/.jmri-cli/shell_history`, and reloads it the next time you launch the
 shell — up/down arrow at the prompt recalls previous commands, including
 ones from earlier sessions, exactly like a regular Unix shell. This is
@@ -286,7 +277,9 @@ just doesn't remember history between sessions or support arrow-key
 recall. Capped at 1000 lines (oldest entries drop off first). See
 "`jmri-cli cache`" below for how to clear this file.
 
-**TAB completion**: pressing TAB at the prompt completes the command word
+### TAB completion (quick overview)
+
+Pressing TAB at the prompt completes the command word
 or subcommand you're currently typing. A completion that resolves to
 exactly one candidate gets a trailing space added automatically, so you
 can keep typing the next argument right away with no manual space:
@@ -328,6 +321,44 @@ Like history, this relies on the stdlib `readline` module and is silently
 unavailable on platforms without it (the shell still works, just without
 TAB completion).
 
+### TAB completion of live JMRI names
+
+Beyond command/flag names, TAB also completes real system, locomotive,
+light, turnout, sensor, signal, and block names pulled from JMRI — e.g.
+`power on z<TAB>` at the `jmri-cli>` prompt completes to `power on 'DCC++
+Zou'` if that's a matching system name JMRI currently knows about. For
+lights/turnouts/sensors/signals/blocks, Tab offers the human-friendly label
+you set in JMRI (e.g. "Parc", "Depot Lighting") rather than JMRI's internal
+system name ("IL1") whenever one is set — the same name `light`/`turnout`/
+`sensor`/etc. commands already accept and resolve by fragment. Matching
+is case-insensitive (`z<TAB>` matches `DCC++ Zou` even though the real name
+is capitalized), and a name containing spaces is completed already
+shell-quoted so it stays one argument. No setup needed — this works out of
+the box in the shell prompt.
+
+Suggestions are backed by a short-lived local cache (see
+`~/.jmri-cli/completion_cache/` in the `cache` section below) rather than a
+live JMRI call on every keystroke — a name added to JMRI seconds ago may
+not appear until the cache expires (60s) or `jmri-cli cache clean
+--completions` is run; this never affects the actual command, only what
+Tab suggests. This is specific to the interactive shell's own `readline`-based
+completion — one-shot commands typed directly at your OS shell (bash/zsh)
+are not completed by `jmri-cli` itself.
+
+`signal set <name> <TAB>` is a special case: unlike every other completion
+kind above (a flat, context-free list), the aspect positional's candidates
+depend on which mast was already typed earlier on the same line — Tab looks
+up that specific mast's own valid aspects (same data as `signal aspects
+<name>`, cached per mast name) rather than one shared list for every mast.
+
+`throttle on <loco> <TAB>` / `throttle off <loco> <TAB>` work the same way:
+once a locomotive is typed, Tab offers both the plain `F0`-`F28` range and
+that locomotive's own roster-labeled function names (same data as `roster
+functions <name>`/`throttle function <name>`), cached per locomotive rather
+than one shared list. A locomotive with no labeled functions, or one Tab
+can't resolve yet, still gets the bare `F0`-`F28` range — `throttle on`/`off`
+always accept a plain number regardless of labels.
+
 ## `jmri-cli cache` / `cache info` / `cache clean`
 
 `jmri-cli` keeps three independent local targets under `~/.jmri-cli/`, none
@@ -338,7 +369,7 @@ delete at any time; they just regenerate empty and refill from normal use:
 | --- | --- | --- |
 | `~/.jmri-cli/throttle_state.json` | every `throttle speed`/`stop`/`forward`/`reverse`/`on`/`off`/etc | Last-known speed/direction/functions per DCC address this CLI has touched. Read by `throttle list` and the "Why `throttle` has a local cache" cache described above. |
 | `~/.jmri-cli/shell_history` | the interactive shell (see above) | Persisted readline command history, up to 1000 lines. |
-| `~/.jmri-cli/completion_cache/` | shell tab-completion (see "Shell tab-completion" above) | One short-TTL JSON file per entity kind (systems, roster, lights, turnouts, sensors, signals, blocks) with the name list last offered by Tab completion. |
+| `~/.jmri-cli/completion_cache/` | shell tab-completion (see "TAB completion of live JMRI names" above) | One short-TTL JSON file per entity kind (systems, roster, lights, turnouts, sensors, signals, blocks) with the name list last offered by Tab completion. |
 
 Neither `cache info` nor `cache clean` ever contacts JMRI — no WebSocket or
 HTTP call is made by either, so both work identically one-shot or typed at
@@ -387,7 +418,7 @@ displays locally — it has no effect on JMRI or on any locomotive's actual
 state, moving or otherwise. Clearing `shell_history` only affects up/down
 arrow recall in future shell sessions. Clearing `completion_cache/` only
 affects what Tab suggests next — the next completion attempt just triggers
-a fresh live read (see "Shell tab-completion" above).
+a fresh live read (see "TAB completion of live JMRI names" above).
 
 ## `jmri-cli status`
 
@@ -1821,7 +1852,7 @@ for how this is derived instead: JMRI's web server statically serves its own
 `xml/signals/<system>/appearance-<type>.xml`, parsed from the mast's own
 JMRI system name). This is also what feeds `signal set`'s aspect
 Tab-completion in the interactive shell — see
-[Shell tab-completion](#shell-tab-completion-inside-the-interactive-shell) above.
+[TAB completion of live JMRI names](#tab-completion-of-live-jmri-names) above.
 
 Does **not** include `unlit`/`off` — whether a mast can be unlit is a
 separate per-mast "This Mast can be unlit" checkbox in PanelPro, not part of
@@ -1852,6 +1883,53 @@ $ jmri-cli signal off LostDemoSignal
 name=LostDemoSignal system_id=TF$dsm:DB-HV-1969:block(103) aspect=OFF comment=Just a demo signal in the middle of the layout dcc_system=taya (accessories) address=103
 ```
 
+## Reference: CLI design conventions
+
+### Bare group = smart default, verb elevation
+
+Two rules apply consistently across every command group in this reference:
+
+- **A group whose members share an obvious "just show me the state" default
+  doesn't force typing a leaf name.** Bare `jmri-cli power` behaves exactly
+  like `power status`; bare `roster` like `roster list`; bare `throttle`
+  like `throttle list`; bare `light`/`turnout`/`sensor`/`block`/`signal` like their
+  own `list`.
+- **A state value that would otherwise be a positional argument (on/off,
+  forward/reverse, close/throw) is elevated to be the subcommand name
+  itself**, and the target becomes an *optional* fuzzy argument that
+  defaults to "every member of the group" when omitted — `power on`/`power
+  off`, `throttle forward`/`throttle reverse`, `light on`/`light off`,
+  `turnout close`/`turnout throw`. `jmri-cli power on` turns every system
+  on; `jmri-cli power on zou` turns on just the one matching `"zou"`.
+
+### Why some commands require the shell
+
+`power`/`roster`/`status`/`light`/`turnout`/`sensor`/`block`/`signal`/
+`cache`/`throttle find`/`findr`/`findg`/`sniff` use `jmri_client/` (one-shot
+HTTP) or touch no JMRI connection at all, and work the same whether typed
+one-shot from a plain terminal or at the shell prompt.
+
+Every other `throttle` subcommand (`acquire`/`release`/`speed`/`stop`/
+`estop`/`forward`/`reverse`/`on`/`off`/`engine-start`/`engine-stop`), plus
+`session-start`/`session-end`, **requires the interactive shell**. Running
+one of these as a plain one-shot command is refused outright, before any
+JMRI contact:
+
+```bash
+$ jmri-cli throttle on 4
+Error: `throttle on 4` needs a persistent connection to leave the locomotive in the state it just set — run `jmri-cli` with no arguments to open the interactive shell, then run `throttle on 4` there.
+```
+
+This isn't just "won't persist" — JMRI releases a throttle the instant its
+WebSocket connection closes, and releasing while a function like lights is
+still active leaves the decoder in an unpredictable state, observed live as
+a flipped direction on the physical locomotive (issue #59). A one-shot
+connection always closes right after the command returns, so these commands
+used to silently undo themselves; they're refused now instead of running
+and then breaking their own result. Run `jmri-cli` with no arguments to open
+the shell — a single long-lived connection that's the only way to run any
+throttle/session command above.
+
 ## No CLI for executor mode
 
 The MCP-only `set_executor_mode`/`get_executor_mode` tools (concise,
@@ -1871,84 +1949,6 @@ throttle commands — a missing mandatory `--hold` outside the shell, or a
 missing locomotive argument to `stop` inside the shell. Errors go to
 stderr; normal output goes to stdout.
 
-## Development conventions for `jmri_cli/*.py`
-
-These rules came out of the constants-extraction/i18n refactor and apply to
-every new `jmri_cli/*.py` command, not just the ones touched by that refactor.
-See [architecture.md](architecture.md) for the underlying design
-(`constants/`, `jmri_errors.py`, `i18n/`); this section is the checklist to
-follow when writing or reviewing CLI code day to day.
-
-**No hardcoded literals.**
-- Magic strings/numbers (state codes, id prefixes, ranges, the sort
-  indicator, ...) belong in a `constants/` module (`jmri_core`'s
-  `constants/cli.py` for CLI-facing ones), never inline in `jmri_cli/*.py`.
-  If you need a new one, check `constants/cli.py` first — it's probably
-  already there.
-- Every user-facing message goes through the hand-rolled i18n system
-  (`packages/jmri-core/src/jmri_core/i18n/`), never a raw f-string. This is a
-  project-specific choice (explicitly not gettext or an external i18n
-  library) — do not introduce one.
-- The **only** exception is `key=value` diagnostic output (e.g.
-  `f"address={address} speed={speed}"`): those labels stay English
-  unconditionally, treated as machine/script-parseable logging output, not
-  translated prose. Don't wrap them in `i18n.t()`.
-
-**Errors: raise structured, translate at the boundary.**
-- `jmri_client`/`jmri_ws` never bake English into an exception. They raise
-  `JmriError(code, **kwargs)` (the one shared class — do not reintroduce a
-  second `JmriError`/aliased import; `except JmriError` must catch both
-  HTTP- and WS-origin errors uniformly).
-- `jmri_cli/*.py` catch sites translate at the point they print:
-  `print(i18n.error(exc), file=sys.stderr)`. If a catch site needs to
-  prepend domain-specific context (an address, a function number) instead
-  of the generic "Error: {message}" shape, add a dedicated `cli.*` key
-  taking a `message=` kwarg and call `i18n.t(key, message=str(exc), ...)`
-  directly — don't hand-format the prefix.
-- `tools/*.py` catch sites return `{"error": i18n.t(f"errors.{exc.code}",
-  **exc.kwargs)}` — no prefix template, since the dict's `"error"` key
-  already carries that meaning to the LLM host.
-
-**Tables and argparse help: translate at call time, not import time.**
-- Every file with a `tabulate()` call gets a small `_headers()` (or
-  `_<domain>_headers()`) helper building `[i18n.t("headers.x"), ...]` and
-  called fresh at each print site — never a module-level list. `i18n`
-  reads `JMRI_MCP_LANG` dynamically, so headers must be resolved when the
-  command actually runs, not when the module was first imported.
-- The `▼` sort indicator is never part of a translated string. Use the
-  shared `SORT_INDICATOR` constant, appended after the fact:
-  `headers[column] += SORT_INDICATOR` or `system_id += SORT_INDICATOR`
-  inside the `_headers()` helper — not baked into an `en.json`/`fr.json`
-  literal, not string-concatenated ad hoc at the call site.
-- `jmri_cli/parser.py`'s `build_parser()` runs fresh per invocation (after
-  `JMRI_MCP_LANG` is already set), so every `help=` string is
-  `i18n.t("help.<group>.<leaf>")` or `i18n.t("help.arg.<name>")` for a
-  positional/optional argument. Check `i18n/en.json`'s `help.*` namespace
-  for an existing key with matching English text before adding a new one
-  — most argument-help strings are shared across groups (`help.arg.*`).
-- Front-page / group command-list rendering (`jmri_cli/__init__.py`,
-  `jmri_cli/shell.py`) builds its name → help-text mapping from
-  `i18n.t(f"help.group.{name}")`, not a hardcoded dict.
-
-**Adding a new i18n string.** Add the key to **both** `i18n/en.json` and
-`i18n/fr.json` in the same change — a key present in only one language
-silently falls back to English at runtime (`i18n.lookup()` never raises),
-which hides missing translations instead of surfacing them at review time.
-
-**Small helper functions still need docstrings.** `_row()`/`_label()`/
-`_headers()`-style one-liners are easy to skip, but every function in
-`jmri_cli/*.py` gets at least a one-line docstring — consistent with every
-`async def <group>_<leaf>` command function, which already documents
-`Args`/`Returns`. A helper with an obvious name still benefits from a
-docstring stating what shape it returns or what it's used for (e.g. "the
-name find_regex/find_glob match against").
-
-**Testing.** Tests must not hardcode an English literal that duplicates
-production text sourced from `en.json` — assert against
-`jmri_core.i18n.lookup("en", key, **kwargs)` (or the `expect_error()`
-helper in `jmri_core.testing.plugin` for `JmriError` codes) instead of a
-re-typed string, so a wording change in `en.json` doesn't silently desync
-the test suite. The autouse `JMRI_MCP_LANG=en` fixture in that same plugin
-keeps the suite deterministic regardless of the developer's shell
-environment — don't remove it, and don't add a test that depends on
-French output without explicitly setting the env var for that test.
+Development conventions for `jmri_cli/*.py` code (i18n, constants, error
+handling) live in [architecture.md](architecture.md#development-conventions-checklist-for-jmri_clipy)
+— this page is user-facing only.

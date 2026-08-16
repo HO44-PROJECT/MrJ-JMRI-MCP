@@ -322,6 +322,85 @@ throttle.py's `sniff` message dump) keeps its English label unconditionally — 
 treated as machine/script-parseable logging output, not translated prose, so only the
 values interpolate, never the labels.
 
+### Development conventions checklist for `jmri_cli/*.py`
+
+A quick-reference checklist for writing or reviewing CLI code day to day —
+the design rationale for each rule is in the narrative above.
+
+**No hardcoded literals.**
+- Magic strings/numbers (state codes, id prefixes, ranges, the sort
+  indicator, ...) belong in a `constants/` module (`jmri_core`'s
+  `constants/cli.py` for CLI-facing ones), never inline in `jmri_cli/*.py`.
+  If you need a new one, check `constants/cli.py` first — it's probably
+  already there.
+- Every user-facing message goes through the hand-rolled i18n system
+  (`packages/jmri-core/src/jmri_core/i18n/`), never a raw f-string. This is a
+  project-specific choice (explicitly not gettext or an external i18n
+  library) — do not introduce one.
+- The **only** exception is `key=value` diagnostic output (e.g.
+  `f"address={address} speed={speed}"`): those labels stay English
+  unconditionally, treated as machine/script-parseable logging output, not
+  translated prose. Don't wrap them in `i18n.t()`.
+
+**Errors: raise structured, translate at the boundary.**
+- `jmri_client`/`jmri_ws` never bake English into an exception. They raise
+  `JmriError(code, **kwargs)` (the one shared class — do not reintroduce a
+  second `JmriError`/aliased import; `except JmriError` must catch both
+  HTTP- and WS-origin errors uniformly).
+- `jmri_cli/*.py` catch sites translate at the point they print:
+  `print(i18n.error(exc), file=sys.stderr)`. If a catch site needs to
+  prepend domain-specific context (an address, a function number) instead
+  of the generic "Error: {message}" shape, add a dedicated `cli.*` key
+  taking a `message=` kwarg and call `i18n.t(key, message=str(exc), ...)`
+  directly — don't hand-format the prefix.
+- `tools/*.py` catch sites return `{"error": i18n.t(f"errors.{exc.code}",
+  **exc.kwargs)}` — no prefix template, since the dict's `"error"` key
+  already carries that meaning to the LLM host.
+
+**Tables and argparse help: translate at call time, not import time.**
+- Every file with a `tabulate()` call gets a small `_headers()` (or
+  `_<domain>_headers()`) helper building `[i18n.t("headers.x"), ...]` and
+  called fresh at each print site — never a module-level list. `i18n`
+  reads `JMRI_MCP_LANG` dynamically, so headers must be resolved when the
+  command actually runs, not when the module was first imported.
+- The `▼` sort indicator is never part of a translated string. Use the
+  shared `SORT_INDICATOR` constant, appended after the fact:
+  `headers[column] += SORT_INDICATOR` or `system_id += SORT_INDICATOR`
+  inside the `_headers()` helper — not baked into an `en.json`/`fr.json`
+  literal, not string-concatenated ad hoc at the call site.
+- `jmri_cli/parser.py`'s `build_parser()` runs fresh per invocation (after
+  `JMRI_MCP_LANG` is already set), so every `help=` string is
+  `i18n.t("help.<group>.<leaf>")` or `i18n.t("help.arg.<name>")` for a
+  positional/optional argument. Check `i18n/en.json`'s `help.*` namespace
+  for an existing key with matching English text before adding a new one
+  — most argument-help strings are shared across groups (`help.arg.*`).
+- Front-page / group command-list rendering (`jmri_cli/__init__.py`,
+  `jmri_cli/shell.py`) builds its name → help-text mapping from
+  `i18n.t(f"help.group.{name}")`, not a hardcoded dict.
+
+**Adding a new i18n string.** Add the key to **both** `i18n/en.json` and
+`i18n/fr.json` in the same change — a key present in only one language
+silently falls back to English at runtime (`i18n.lookup()` never raises),
+which hides missing translations instead of surfacing them at review time.
+
+**Small helper functions still need docstrings.** `_row()`/`_label()`/
+`_headers()`-style one-liners are easy to skip, but every function in
+`jmri_cli/*.py` gets at least a one-line docstring — consistent with every
+`async def <group>_<leaf>` command function, which already documents
+`Args`/`Returns`. A helper with an obvious name still benefits from a
+docstring stating what shape it returns or what it's used for (e.g. "the
+name find_regex/find_glob match against").
+
+**Testing.** Tests must not hardcode an English literal that duplicates
+production text sourced from `en.json` — assert against
+`jmri_core.i18n.lookup("en", key, **kwargs)` (or the `expect_error()`
+helper in `jmri_core.testing.plugin` for `JmriError` codes) instead of a
+re-typed string, so a wording change in `en.json` doesn't silently desync
+the test suite. The autouse `JMRI_MCP_LANG=en` fixture in that same plugin
+keeps the suite deterministic regardless of the developer's shell
+environment — don't remove it, and don't add a test that depends on
+French output without explicitly setting the env var for that test.
+
 ## Two JMRI clients, two different shapes
 
 JMRI exposes the same data over two transports, and this project uses both
